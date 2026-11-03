@@ -402,8 +402,10 @@ function Wallpaper-Loop {
 # ---------------------------------------------------------------- apps (launcher)
 function Update-Apps {
   Load-Native
-  $skip = '(?i)(uninstall|odinstaluj|readme|help|pomoc|documentation|license|licencja|website|\.(chm|txt|url|html?|pdf|ini|log)$)'
-  $apps = Get-StartApps | Where-Object { $_.Name -notmatch $skip -and $_.AppID -notmatch $skip } | Sort-Object Name -Unique
+  # docs/links are filtered by target, not by name words: "help"/"pomoc" also hit real apps (Szybka pomoc, Uzyskaj pomoc)
+  $skipName = '(?i)^(uninstall|odinstaluj)\b|readme|documentation|license|licencja'
+  $skipId = '(?i)^https?:|\.(chm|txt|url|html?|pdf|ini|log)$'
+  $apps = Get-StartApps | Where-Object { $_.Name -notmatch $skipName -and $_.AppID -notmatch $skipId } | Sort-Object Name -Unique
   $todo = @(); $out = @()
   $list = foreach ($a in $apps) {
     $id = '{0:x8}' -f ($a.AppID.ToLower().GetHashCode() -band 0x7fffffff)
@@ -831,9 +833,13 @@ function Sync-Folders([bool]$on) {
       Set-ItemProperty "$shell\mw4wfiles" '(default)' 'Open in MW4W Files'
       Set-ItemProperty "$shell\mw4wfiles\command" '(default)' "`"$exe`" `"%1`""
       Set-ItemProperty $shell '(default)' 'mw4wfiles'
-    } elseif (Test-Path "$shell\mw4wfiles") {
-      Remove-Item -Recurse -Force "$shell\mw4wfiles"
-      if ((Get-ItemProperty $shell -ErrorAction SilentlyContinue).'(default)' -eq 'mw4wfiles') { Remove-ItemProperty $shell '(default)' }
+    } else {
+      if (Test-Path "$shell\mw4wfiles") { Remove-Item -Recurse -Force "$shell\mw4wfiles" }
+      # Remove-ItemProperty can't delete a key's default value: the registry API can
+      if ((Get-ItemProperty $shell -ErrorAction SilentlyContinue).'(default)' -eq 'mw4wfiles') {
+        $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Classes\$cls\shell", $true)
+        $k.DeleteValue(''); $k.Close()
+      }
     }
   }
 }
