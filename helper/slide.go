@@ -275,13 +275,19 @@ func slideProc(h, msg, wp, lp uintptr) uintptr {
 	case wmApp + 2:
 		slide(clicked)
 		return 0
-	case 0x007E: // WM_DISPLAYCHANGE: a monitor came or went (one per step of a re-plug: wait for the last)
-		setTimer.Call(h, 1, 3000, 0)
+	case 0x007E: // WM_DISPLAYCHANGE: a monitor came or went, or a game switched modes
+		wake(displayWake)            // screens.go puts the workspaces back
+		setTimer.Call(h, 1, 3000, 0) // restarted by every change: sync once it settles
 		return 0
 	case 0x0113: // WM_TIMER
-		killTimer.Call(h, 1)
-		toWorker("displays-changed") // workspaces bound to a monitor go back to it
-		return 0
+		if wp == 1 {
+			killTimer.Call(h, 1)
+			bgWall = ""     // the wallpaper moved with the monitors
+			if toWorker("display-sync") == 0 {
+				mw4wArgs("display-sync").Start()
+			}
+			return 0
+		}
 	case 0x004A: // WM_COPYDATA from "winmask --mw4w"
 		cd := (*copyData)(unsafe.Pointer(lp))
 		line := syscall.UTF16ToString(unsafe.Slice(cd.ptr, cd.size/2))
@@ -680,7 +686,7 @@ func overlayRect(ov rect) rect {
 	return ov
 }
 
-// zebarRect is the visible widget window on monitor mon: each monitor has its own bar and dock.
+// zebarRect is the widget's window on monitor mon: Zebar opens one per monitor.
 func zebarRect(widget string, mon rect) (r rect, ok bool) {
 	t, _ := syscall.UTF16PtrFromString("Zebar - mw4w / " + widget)
 	for h := uintptr(0); ; {
@@ -688,7 +694,7 @@ func zebarRect(widget string, mon rect) (r rect, ok bool) {
 			return r, false
 		}
 		windowRect.Call(h, uintptr(unsafe.Pointer(&r)))
-		if cx := (r.l + r.r) / 2; visible(h) && cx >= mon.l && cx < mon.r {
+		if cx, cy := (r.l+r.r)/2, (r.t+r.b)/2; visible(h) && cx >= mon.l && cx < mon.r && cy >= mon.t && cy < mon.b {
 			return r, true
 		}
 	}

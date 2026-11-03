@@ -8,7 +8,7 @@
 #   media-loop | media-seek <seconds> | media-volume <0-100> | updates | shell <on|off> | autostart | glaze-start
 #   quick | app-audio <b64> | audio-default <b64 id> | power-mode <0-2> | brightness <0-100> | radio <wifi|bluetooth> <on|off>
 #   wifi-scan | wifi-connect <b64 {ssid, pass}> | wifi-disconnect
-#   displays | display-set <b64 {displays, workspaces}> | display-keep | display-undo | display-topology <extend|clone|internal|external>
+#   displays | display-set <b64 {displays, workspaces}> | display-keep | display-undo | display-sync | display-topology <extend|clone|internal|external>
 param([string]$Cmd = 'apply', [string]$Arg = '')
 
 $ErrorActionPreference = 'Stop'
@@ -231,7 +231,8 @@ general:
     - 'shell-exec --hide-window taskkill /F /IM zebar.exe'
     - $(Q "shell-exec $(Join-Path $Pack 'bin\winmask.exe') --exit")
   config_reload_commands: []
-  focus_follows_cursor: $(([bool]$s.focusFollowsMouse).ToString().ToLower())
+  # winmask does focusFollowsMouse (helper\screens.go): never off a fullscreen window
+  focus_follows_cursor: false
   toggle_workspace_on_refocus: false
   cursor_jump:
     enabled: true
@@ -892,29 +893,13 @@ function Exit-Glaze {
   Glaze 'wm-exit'
 }
 
-# GlazeWM applies bind_to_monitor only to workspaces it creates: move the existing ones over
-function Move-BoundWorkspaces {
-  $binds = (Get-Settings).monitorWorkspaces
-  if (-not $binds -or -not (Test-Glaze)) { return }
-  $back = @((Glaze-Ipc 'query workspaces').data.workspaces | Where-Object hasFocus)[0].name
-  $moved = $false
-  foreach ($p in $binds.PSObject.Properties) {
-    foreach ($n in $p.Value) {
-      for ($try = 0; $try -lt 4; $try++) {  # ponytail: one monitor per step, 4 steps covers 5 side by side
-        $mons = @((Glaze-Ipc 'query monitors').data.monitors)
-        $to = @($mons | Where-Object deviceName -eq $p.Name)[0]
-        $from = @($mons | Where-Object { $_.children.name -contains "$n" })[0]
-        if (-not $to -or -not $from -or $from.deviceName -eq $to.deviceName) { break }
-        $dx = ($to.x + $to.width / 2) - ($from.x + $from.width / 2)
-        $dy = ($to.y + $to.height / 2) - ($from.y + $from.height / 2)
-        $dir = if ([Math]::Abs($dx) -ge [Math]::Abs($dy)) { if ($dx -gt 0) { 'right' } else { 'left' } } elseif ($dy -gt 0) { 'down' } else { 'up' }
-        Glaze 'focus', '--workspace', "$n"
-        Glaze 'move-workspace', '--direction', $dir
-        $moved = $true
-      }
-    }
-  }
-  if ($moved -and $back) { Glaze 'focus', '--workspace', $back }
+# winmask (WM_DISPLAYCHANGE, settled) and startup: monitors came or went, maybe in another order, so
+# bind_to_monitor indexes are read again. Moving the workspaces back is winmask's (helper\homes.go).
+function Sync-Displays {
+  if (-not (Get-Settings).monitorWorkspaces -or -not (Test-Glaze)) { return }
+  $path = Join-Path $env:USERPROFILE '.glzr\glazewm\config.yaml'
+  $yaml = Get-GlazeYaml
+  if (-not (Test-Path $path) -or [IO.File]::ReadAllText($path) -ne $yaml) { Write-Utf8 $path $yaml; Glaze 'wm-reload-config' }
 }
 
 # arg: base64 {displays?: plan, workspaces?: {device: [names]}}. New display settings revert
@@ -936,7 +921,7 @@ function Set-Displays([string]$b64) {
     Save-Json (Join-Path $Cache 'displays-revert.json') ([ordered]@{ id = "$id"; at = $id + 15000; prev = $prev })
     Start-Self 'display-revert', "$id"
   }
-  Update-Glaze; Move-BoundWorkspaces; Update-Displays
+  Update-Glaze; Update-Displays  # winmask moves bound workspaces over on GlazeWM's config reload
 }
 
 # $id: only the change that started this timer ("" = now)
@@ -947,7 +932,7 @@ function Undo-Displays([string]$id) {
   if (-not $rv -or ($id -and $rv.id -ne $id)) { return }
   Remove-Item $path
   Set-DisplayPlan $rv.prev
-  Update-Glaze; Move-BoundWorkspaces; Update-Displays
+  Update-Glaze; Update-Displays
 }
 
 # Icons for the bar's taskbar module: cache\icons\proc-<process>.png
@@ -967,6 +952,7 @@ function Startup {
   Sync-Taskbar
   $st = Get-State; $st.barHidden = $false; $st.autoPid = $null; Save-State $st
   if (-not (Test-Path (Join-Path $Pack 'colors.css')) -or -not (Test-Path (Join-Path $Cache 'glass.jpg'))) { Update-Colors | Out-Null; Update-Glaze }
+  Sync-Displays
   if ((Get-Settings).showMedia) { Start-Self 'media-loop' }
   # MW4W Files stays resident (index kept live, a window ready): opening one is instant
   $files = Join-Path $Pack 'bin\mw4w-files.exe'
@@ -993,8 +979,6 @@ function Invoke-Mw4w([string]$Cmd, [string]$Arg) {
     'empty-workspace' { Empty-Workspace }
     'gamemode' { $st = Get-State; $st.gamemode = -not $st.gamemode; Save-State $st; Update-Glaze }
     'wm-exit' { Exit-Glaze }
-    # winmask, after monitors changed: bind_to_monitor indexes shift, and a re-plugged monitor gets its workspaces back
-    'displays-changed' { if ((Get-Settings).monitorWorkspaces) { Update-Glaze; Move-BoundWorkspaces } }
     'bar-restart' { Bar-Restart }
     'bar-toggle' { Bar-Toggle }
     'set' { Set-Settings $Arg }
@@ -1022,6 +1006,7 @@ function Invoke-Mw4w([string]$Cmd, [string]$Arg) {
     'display-set' { Set-Displays $Arg }
     'display-keep' { Remove-Item (Join-Path $Cache 'displays-revert.json') -ErrorAction SilentlyContinue; Update-Displays }
     'display-undo' { Undo-Displays '' }
+    'display-sync' { Sync-Displays }
     'display-revert' { Undo-Displays $Arg }  # Start-Self'd: sleeps 15s
     'display-topology' { if ($Arg -in 'extend', 'clone', 'internal', 'external') { Start-Process DisplaySwitch.exe "/$Arg"; Start-Sleep 3; Update-Displays } }
     'run' { Start-Self 'run-now', $Arg }
