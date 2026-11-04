@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -250,7 +251,7 @@ func (a *App) apiInit(r *http.Request) (any, error) {
 			}
 		}
 	}
-	var marks []place
+	marks := []place{}
 	for _, p := range bm {
 		icon := "folder"
 		for _, k := range known {
@@ -483,13 +484,28 @@ func (a *App) apiStarred(r *http.Request) (any, error) {
 	return a.hits(hs), nil
 }
 
+// restar moves the stars of old and everything under it to new.
+func (a *App) restar(old, new string) {
+	n := utf8.RuneCountInString(old) + 1 // SQLite substr counts characters
+	a.ix.w.Exec(`UPDATE stars SET path = ? || substr(path, ?) WHERE path = ? OR substr(path, 1, ?) = ?`,
+		new, n, old, n, old+string(filepath.Separator))
+}
+
+func (a *App) restarInto(paths []string, dest string) {
+	for _, p := range paths {
+		if !strings.EqualFold(filepath.Dir(p), filepath.Clean(dest)) { // like transfer: already there = not moved
+			a.restar(p, filepath.Join(dest, filepath.Base(p)))
+		}
+	}
+}
+
 func (a *App) starsIn(dir string) map[string]bool {
 	out := map[string]bool{}
 	pre := dir + string(filepath.Separator)
 	if strings.HasSuffix(dir, string(filepath.Separator)) {
 		pre = dir
 	}
-	rows, err := a.ix.r.Query(`SELECT path FROM stars WHERE substr(path, 1, ?) = ?`, len(pre), pre)
+	rows, err := a.ix.r.Query(`SELECT path FROM stars WHERE substr(path, 1, ?) = ?`, utf8.RuneCountInString(pre), pre)
 	if err != nil {
 		return out
 	}
@@ -608,7 +624,13 @@ func (a *App) apiOp(r *http.Request) (any, error) {
 	case "delete":
 		return nil, deleteForever(o.Paths)
 	case "copy", "move":
-		return nil, transfer(o.Paths, o.Dest, o.Op == "move")
+		if err := transfer(o.Paths, o.Dest, o.Op == "move"); err != nil {
+			return nil, err
+		}
+		if o.Op == "move" {
+			a.restarInto(o.Paths, o.Dest)
+		}
+		return nil, nil
 	case "rename":
 		p, err := one()
 		if err != nil {
@@ -626,7 +648,7 @@ func (a *App) apiOp(r *http.Request) (any, error) {
 		if err := os.Rename(p, np); err != nil {
 			return nil, err
 		}
-		a.ix.w.Exec(`UPDATE stars SET path = ? WHERE path = ?`, np, p)
+		a.restar(p, np)
 		return map[string]string{"path": np}, nil
 	case "mkdir", "newfile":
 		if err := validName(o.Name); err != nil {
@@ -661,6 +683,7 @@ func (a *App) apiOp(r *http.Request) (any, error) {
 			return nil, err
 		}
 		if cut {
+			a.restarInto(paths, o.Dest)
 			a.clipMu.Lock()
 			a.clip = nil
 			a.clipMu.Unlock()
@@ -765,12 +788,22 @@ func validName(n string) error {
 	return nil
 }
 
+var envPct = regexp.MustCompile(`%([^%]+)%`)
+
 // terminal opens MW4W's terminal (settings: apps.terminal) in dir.
 func (a *App) terminal(dir string) error {
 	term := "wt"
-	var s struct{ Apps struct{ Terminal string } }
-	if b, err := os.ReadFile(filepath.Join(a.packDir, "settings.json")); err == nil && json.Unmarshal(b, &s) == nil && s.Apps.Terminal != "" {
-		term = os.ExpandEnv(s.Apps.Terminal)
+	for _, f := range []string{"settings.json", "defaults.json"} {
+		var s struct{ Apps struct{ Terminal string } }
+		if b, err := os.ReadFile(filepath.Join(a.packDir, f)); err == nil && json.Unmarshal(b, &s) == nil && s.Apps.Terminal != "" {
+			term = envPct.ReplaceAllStringFunc(s.Apps.Terminal, func(m string) string {
+				if v, ok := os.LookupEnv(m[1 : len(m)-1]); ok {
+					return v
+				}
+				return m
+			})
+			break
+		}
 	}
 	if !caseInsensitive && term == "wt" {
 		term = "x-terminal-emulator"

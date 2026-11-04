@@ -211,3 +211,7 @@ func copyTree(src, dst string) error {
 		return err
 	})
 }
+
+func ansiCP() uint32 { return 0 }
+
+func ansiDecode(b []byte) string { return latin1(b) }

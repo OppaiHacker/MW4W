@@ -335,14 +335,16 @@ func TestDonutDrop(t *testing.T) {
 	call(func() {
 		do, err := shellDataObject([]string{src})
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return
 		}
 		defer comRelease(do)
 		donutShow(x, y)
 		dn.down = true // the button is held while dragging
 		comCall(dt, 3, do, 0, pt(0, 0), uintptr(unsafe.Pointer(&eff))) // DragEnter in the hole
 		if dn.phase != dpShown || eff != 0 {
-			t.Fatalf("enter: phase %d, effect %d", dn.phase, eff)
+			t.Errorf("enter: phase %d, effect %d", dn.phase, eff)
+			return
 		}
 		s := donutSlices()
 		i := -1
@@ -352,16 +354,19 @@ func TestDonutDrop(t *testing.T) {
 			}
 		}
 		if i < 0 {
-			t.Fatalf("no JPG slice for a PNG: %v", ids(s))
+			t.Errorf("no JPG slice for a PNG: %v", ids(s))
+			return
 		}
 		comCall(dt, 4, 0, at(i, len(s)), uintptr(unsafe.Pointer(&eff))) // DragOver the JPG slice
 		if dn.hover != i || eff != 1 {
-			t.Fatalf("over: hover %d (want %d), effect %d", dn.hover, i, eff)
+			t.Errorf("over: hover %d (want %d), effect %d", dn.hover, i, eff)
+			return
 		}
 		comCall(dt, 6, do, 0, at(i, len(s)), uintptr(unsafe.Pointer(&eff))) // Drop
 		dn.down = false
 		if eff != 1 || dn.phase != dpBusy {
-			t.Fatalf("drop: effect %d, phase %d", eff, dn.phase)
+			t.Errorf("drop: effect %d, phase %d", eff, dn.phase)
+			return
 		}
 	})
 	waitFile := func(p string) {
@@ -388,7 +393,8 @@ func TestDonutDrop(t *testing.T) {
 		comCall(dt, 3, do, 0, pt(0, 0), uintptr(unsafe.Pointer(&eff)))
 		comCall(dt, 6, do, 0, pt(2, 2), uintptr(unsafe.Pointer(&eff)))
 		if eff != 0 || dn.phase != dpHidden {
-			t.Fatalf("hole: effect %d, phase %d", eff, dn.phase)
+			t.Errorf("hole: effect %d, phase %d", eff, dn.phase)
+			return
 		}
 	})
 	if ents, _ := os.ReadDir(dir); len(ents) != 2 {

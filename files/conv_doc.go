@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	htmltomarkdown "github.com/JohannesKaufmann/html-to-markdown/v2"
@@ -108,25 +109,32 @@ func toMarkdownPDF(p string) (string, string, error) {
 	return textToMarkdown(string(b)), stem(p), nil
 }
 
-// decodeText: UTF-8, or UTF-16 with a BOM, or Windows-1250/1252 bytes taken as Latin-1.
+// decodeText: UTF-8, or UTF-16 with a BOM, or Windows-1250/1252 bytes via the system ANSI code page.
 func decodeText(b []byte) string {
 	switch {
 	case bytes.HasPrefix(b, []byte{0xEF, 0xBB, 0xBF}):
 		return string(b[3:])
 	case len(b) >= 2 && (b[0] == 0xFF && b[1] == 0xFE || b[0] == 0xFE && b[1] == 0xFF):
 		le := b[0] == 0xFF
-		var r []rune
+		var u16 []uint16
 		for i := 2; i+1 < len(b); i += 2 {
 			u := uint16(b[i])<<8 | uint16(b[i+1])
 			if le {
 				u = uint16(b[i+1])<<8 | uint16(b[i])
 			}
-			r = append(r, rune(u))
+			u16 = append(u16, u)
 		}
-		return string(r)
+		return string(utf16.Decode(u16))
 	case utf8.Valid(b):
 		return string(b)
 	}
+	if len(b) == 0 {
+		return ""
+	}
+	return ansiDecode(b)
+}
+
+func latin1(b []byte) string {
 	r := make([]rune, len(b))
 	for i, c := range b {
 		r[i] = rune(c)

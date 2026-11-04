@@ -48,7 +48,11 @@ func main() {
 		signalReady()
 	}
 	glaze := filepath.Join(os.Getenv("ProgramFiles"), `glzr.io\GlazeWM\glazewm.exe`)
-	go startupApps()
+	if dryRun {
+		startupApps()
+	} else {
+		go startupApps()
+	}
 	keepGlaze(glaze)
 	rescue()
 }
@@ -70,6 +74,10 @@ func keepGlaze(exe string) {
 	if _, err := os.Stat(exe); err != nil {
 		return
 	}
+	if dryRun {
+		fmt.Println("glazewm:", exe)
+		return
+	}
 	var crashes []time.Time
 	for {
 		if running("glazewm.exe") {
@@ -78,14 +86,16 @@ func keepGlaze(exe string) {
 				return
 			}
 		} else {
-			c := exec.Command(exe)
-			c.Dir = filepath.Dir(exe)
-			if dryRun {
-				fmt.Println("glazewm:", exe)
-				return
+			// GlazeWM is uiAccess: CreateProcess fails with 740, ShellExecute (AppInfo) works
+			verb, _ := windows.UTF16PtrFromString("open")
+			p, _ := windows.UTF16PtrFromString(exe)
+			dir, _ := windows.UTF16PtrFromString(filepath.Dir(exe))
+			shellExecute.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(p)), 0, uintptr(unsafe.Pointer(dir)), 1)
+			for i := 0; i < 30 && !running("glazewm.exe"); i++ {
+				time.Sleep(500 * time.Millisecond)
 			}
-			if c.Run() == nil {
-				return // wm-exit
+			if running("glazewm.exe") {
+				continue // the running branch waits for it
 			}
 		}
 		now := time.Now()
@@ -167,7 +177,7 @@ func runValues(root registry.Key, path, approved string) {
 	}
 }
 
-// runOnce: RunOnce entries run once, and are deleted first (a crashing one must not loop).
+// runOnce: RunOnce entries run once: deleted before start, or after it for "!" names.
 func runOnce(root registry.Key) {
 	k, err := registry.OpenKey(root, `Software\Microsoft\Windows\CurrentVersion\RunOnce`, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
@@ -180,10 +190,14 @@ func runOnce(root registry.Key) {
 		if err != nil || v == "" {
 			continue
 		}
-		if !strings.HasPrefix(n, "!") && !dryRun {
+		bang := strings.HasPrefix(n, "!")
+		if !bang && !dryRun {
 			k.DeleteValue(n)
 		}
 		start(v)
+		if bang && !dryRun {
+			k.DeleteValue(n)
+		}
 	}
 }
 

@@ -136,7 +136,7 @@ func sliceAt(dx, dy float64, n int, scale float64) int {
 		a += 2 * math.Pi
 	}
 	step := 2 * math.Pi / float64(n)
-	return int(math.Mod(a+step/2, 2*math.Pi) / step)
+	return int(math.Mod(a+step/2, 2*math.Pi)/step) % n
 }
 
 func drawDonut(v donutView, scale float64) *image.RGBA {

@@ -714,3 +714,17 @@ func attachConsole() {
 		os.Stdout, os.Stderr = f, f
 	}
 }
+
+// ansiDecode: bytes in the system ANSI code page (cp1250 on Polish Windows) to UTF-8.
+func ansiCP() uint32 { return windows.GetACP() }
+
+func ansiDecode(b []byte) string {
+	n, err := windows.MultiByteToWideChar(0, 0, &b[0], int32(len(b)), nil, 0)
+	if err == nil && n > 0 {
+		w := make([]uint16, n)
+		if n, err = windows.MultiByteToWideChar(0, 0, &b[0], int32(len(b)), &w[0], n); err == nil {
+			return string(utf16.Decode(w[:n]))
+		}
+	}
+	return latin1(b)
+}

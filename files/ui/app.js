@@ -204,6 +204,7 @@ async function refresh(quiet) {
       S.stamp = d.stamp;
       setItems(rowsToItems(d), { keepScroll: true, keepSel: true });
     } catch (e) {
+      if (gen !== S.token) return;
       if (!quiet) toast(e.message, { err: true });
       // the folder is gone: up until one exists
       if (/Not found/.test(e.message)) go(dirName(S.path), { push: false });
@@ -274,6 +275,7 @@ function setItems(items, o = {}) {
   if (o.keepSel && o.keepScroll && S.items.length === items.length && sig(S.items) === sig(items)) return;
   const prevSel = o.keepSel ? new Set(S.sel) : null;
   const focusPath = o.keepSel && S.view[S.focus] ? S.view[S.focus].path : null;
+  const anchorPath = o.keepSel && S.view[S.anchor] ? S.view[S.anchor].path : null;
   S.items = items;
   sortView();
   S.sel = new Set();
@@ -283,6 +285,7 @@ function setItems(items, o = {}) {
     S.view.forEach((it, i) => {
       if (prevSel.has(it.path)) S.sel.add(it.path);
       if (it.path === focusPath) S.focus = i;
+      if (it.path === anchorPath) S.anchor = i;
     });
   }
   if (o.select) {
@@ -478,11 +481,10 @@ function makeCell(i, el = document.createElement('div')) {
 }
 
 function hl(text) {
-  let s = esc(text);
-  for (const w of S.q.text.toLowerCase().split(/\s+/).filter((w) => w && !w.includes(':'))) {
-    s = s.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), (m) => `<mark>${m}</mark>`);
-  }
-  return s;
+  const ws = S.q.text.toLowerCase().split(/\s+/).filter((w) => w && !w.includes(':')).sort((a, b) => b.length - a.length);
+  if (!ws.length) return esc(text);
+  const re = new RegExp(`(${ws.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+  return String(text).split(re).map((p, i) => (i % 2 ? `<mark>${esc(p)}</mark>` : esc(p))).join('');
 }
 
 function updateClasses() {
@@ -721,25 +723,29 @@ $('#places').addEventListener('contextmenu', (e) => {
 });
 
 async function setBookmarks(paths) {
+  const seen = new Set();
+  paths = paths.filter((p) => !seen.has(lower(p)) && seen.add(lower(p)));
   await op({ op: 'bookmarks', paths });
   S.init = { ...S.init, ...(await api('/api/init')) };
   renderPlaces();
 }
 
 // index status (bottom of the sidebar)
+let pollT = 0;
 async function pollIndex() {
+  clearTimeout(pollT);
   try {
     const s = await api('/api/index');
     const el = $('#ixstat');
     el.classList.toggle('scan', s.scanning);
     $('.t', el).textContent = (s.scanning ? 'Indexing… ' : 'Indexed ') + s.files.toLocaleString() + ' items';
     el.title = `${s.dirs.toLocaleString()} folders in ${s.roots.join(', ')}${s.watching ? ' · live' : ''}\nClick to rescan`;
-    setTimeout(pollIndex, s.scanning ? 1000 : 8000);
+    pollT = setTimeout(pollIndex, s.scanning ? 1000 : 8000);
   } catch {
-    setTimeout(pollIndex, 8000);
+    pollT = setTimeout(pollIndex, 8000);
   }
 }
-$('#ixstat').addEventListener('click', () => api('/api/index', {}).then(() => setTimeout(pollIndex, 300)));
+$('#ixstat').addEventListener('click', () => api('/api/index', {}).then(() => (clearTimeout(pollT), (pollT = setTimeout(pollIndex, 300)))));
 
 // ---------------------------------------------------------------- selection & mouse
 function itemAt(e) {
@@ -770,6 +776,7 @@ function select(i, e = {}) {
 }
 
 rowsEl.addEventListener('mousedown', (e) => {
+  S.pendingSelect = undefined;
   if (e.target.closest('.star, input')) return;
   const i = itemAt(e);
   if (e.button === 0) {
@@ -991,7 +998,11 @@ async function deleteItems(items) {
 }
 
 async function toggleStar(items, on) {
-  await op({ op: 'star', paths: items.map((it) => it.path), on });
+  try {
+    await op({ op: 'star', paths: items.map((it) => it.path), on });
+  } catch (e) {
+    return toast(e.message, { err: true });
+  }
   items.forEach((it) => (it.starred = on));
   for (const [i] of pool) if (items.includes(S.view[i])) repaintRow(i);
   if (S.mode === 'starred') refresh(true);
@@ -1001,7 +1012,11 @@ async function clip(cut) {
   const items = selected();
   if (!items.length) return;
   const paths = items.map((it) => it.path);
-  await op({ op: 'clip', paths, cut });
+  try {
+    await op({ op: 'clip', paths, cut });
+  } catch (e) {
+    return toast(e.message, { err: true });
+  }
   S.cut = new Set(cut ? paths : []);
   updateClasses();
   toast(`${items.length === 1 ? '“' + items[0].name + '”' : items.length + ' items'} ${cut ? 'will be moved' : 'copied'}`);
@@ -1249,14 +1264,19 @@ function bgMenu(x, y) {
   ]);
 }
 
+const isBm = () => S.init.bookmarks.some((b) => lower(b.path) === lower(S.path));
+function toggleBookmark() {
+  const ps = S.init.bookmarks.map((b) => b.path);
+  setBookmarks(isBm() ? ps.filter((p) => lower(p) !== lower(S.path)) : [...ps, S.path]);
+}
 function folderMenu() {
   const r = $('#b-fmenu').getBoundingClientRect();
-  const bm = S.init.bookmarks.some((b) => b.path === S.path);
+  const bm = isBm();
   menu(r.left - 180, r.bottom + 6, [
     ['i-fplus', 'New Folder…', () => create('mkdir'), { kbd: 'Ctrl+Shift+N' }],
     ['i-fileplus', 'New File…', () => create('newfile')],
     '-',
-    ['i-bm', bm ? 'Remove from Sidebar' : 'Add to Sidebar', () => setBookmarks(bm ? S.init.bookmarks.map((b) => b.path).filter((p) => p !== S.path) : [...S.init.bookmarks.map((b) => b.path), S.path]), { kbd: 'Ctrl+D' }],
+    ['i-bm', bm ? 'Remove from Sidebar' : 'Add to Sidebar', toggleBookmark, { kbd: 'Ctrl+D' }],
     ['i-term', 'Open in Terminal', () => op({ op: 'terminal', dest: S.path }), { kbd: 'Ctrl+Alt+T' }],
     ['i-window', 'New Window', () => newWindow(S.path), { kbd: 'Ctrl+N' }],
     ['i-link', 'Copy Location', () => copyText(S.path)],
@@ -1464,6 +1484,7 @@ function leaveSearch(back) {
 const pvCache = new Map();
 let pvT = 0;
 let pvFor = '';
+let qlFor = '';
 function updatePane() {
   clearTimeout(pvT);
   pvT = setTimeout(() => {
@@ -1494,13 +1515,14 @@ async function renderPreview(box, it, big) {
     try {
       p = await api('/api/preview?p=' + enc(it.path));
     } catch (e) {
+      if ((big ? qlFor : pvFor) !== key) return;
       box.innerHTML = `<div class="pv-big">${iconHTML(it, true)}</div><p class="pv-note">${esc(e.message)}</p>`;
       return;
     }
     pvCache.set(key, p);
     if (pvCache.size > 80) pvCache.delete(pvCache.keys().next().value);
   }
-  if (!big && pvFor !== key) return;
+  if ((big ? qlFor : pvFor) !== key) return;
   const src = `/raw?p=${enc(it.path)}&v=${it.mtime}-${it.size}`;
   const raw = media() + src;
   let body = '';
@@ -1522,7 +1544,7 @@ async function renderPreview(box, it, big) {
     case 'font': {
       const fam = 'pv' + Math.abs(hash(key));
       if (!document.fonts.check(`12px ${fam}`)) {
-        const ff = new FontFace(fam, `url(${src})`); // same origin: fonts need CORS across origins
+        const ff = new FontFace(fam, `url("${src}")`); // same origin: fonts need CORS across origins
         document.fonts.add(ff);
         ff.load().catch(() => {});
       }
@@ -1622,12 +1644,14 @@ function quickLook(force) {
   if (!it) return;
   ql.classList.add('on');
   $('#ql .hdr b').textContent = it.name;
+  qlFor = it.path + '|' + it.mtime + '|' + it.size;
   renderPreview($('#qlb'), it, true);
 }
 function closeQL() {
   const ql = $('#ql');
   if (!ql.classList.contains('on')) return;
   ql.classList.remove('on');
+  qlFor = '';
   $('#qlb').innerHTML = '';
 }
 $('#ql').addEventListener('mousedown', (e) => e.target.id === 'ql' && closeQL());
@@ -1817,7 +1841,7 @@ document.addEventListener('keydown', (e) => {
     h: () => setPrefs({ hidden: !S.prefs.hidden }), i: () => setPrefs({ preview: !S.prefs.preview }), r: () => refresh(),
     1: () => setPrefs({ view: 'list' }), 2: () => setPrefs({ view: 'grid' }), '=': () => zoom(1), '+': () => zoom(1), '-': () => zoom(-1), 0: () => zoom(0),
     n: () => (e.shiftKey ? create('mkdir') : newWindow(S.path)), w: () => send('close') || (host ? 0 : window.close()),
-    d: () => S.mode === 'dir' && setBookmarks([...S.init.bookmarks.map((b) => b.path), S.path]), '?': shortcuts,
+    d: () => S.mode === 'dir' && toggleBookmark(), '?': shortcuts,
     t: () => e.altKey && S.mode === 'dir' && op({ op: 'terminal', dest: S.path }),
     '.': () => {
       const el = pool.get(S.focus) || pool.get([...pool.keys()].find((i) => S.sel.has(S.view[i] && S.view[i].path)));

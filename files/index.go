@@ -181,6 +181,8 @@ func (ix *Index) fullScan() {
 	for _, r := range ix.cfg.Roots {
 		ix.scanTree([]string{filepath.Clean(r)})
 	}
+	// thumbnails older than 30 days are made again when needed
+	ix.later(func(tx *sql.Tx) { tx.Exec(`DELETE FROM thumbs WHERE ts < ?`, time.Now().AddDate(0, 0, -30).Unix()) })
 	if ix.bulk.Load() {
 		ix.jobs <- func(tx *sql.Tx) { tx.Exec(`INSERT INTO names(names) VALUES('rebuild')`) }
 		ix.flush() // committed before searches use it
@@ -323,9 +325,9 @@ func (ix *Index) writer() {
 	lowPriority()
 	for first := range ix.jobs {
 		tx, err := ix.w.Begin()
-		if err != nil {
+		for err != nil { // retry same job: dropping it would hang flush()/pending
 			time.Sleep(time.Second)
-			continue
+			tx, err = ix.w.Begin()
 		}
 		st := newStmts(tx)
 		deadline := time.Now().Add(300 * time.Millisecond)
@@ -489,8 +491,8 @@ func (ix *Index) apply(tx *sql.Tx, st *stmts, s dirScan) (newDirs []string, chan
 // removeTree drops a folder that is gone, with everything under it.
 func (ix *Index) removeTree(tx *sql.Tx, dir string) {
 	pre := dir + string(filepath.Separator)
-	tx.Exec(`DELETE FROM files WHERE parent IN (SELECT id FROM dirs WHERE path = ?1 OR substr(path, 1, ?2) = ?3)`, dir, len(pre), pre)
-	tx.Exec(`DELETE FROM dirs WHERE path = ?1 OR substr(path, 1, ?2) = ?3`, dir, len(pre), pre)
+	tx.Exec(`DELETE FROM files WHERE parent IN (SELECT id FROM dirs WHERE path = ?1 OR substr(path, 1, ?2) = ?3)`, dir, utf8.RuneCountInString(pre), pre)
+	tx.Exec(`DELETE FROM dirs WHERE path = ?1 OR substr(path, 1, ?2) = ?3`, dir, utf8.RuneCountInString(pre), pre)
 }
 
 func (ix *Index) count() {
@@ -539,8 +541,8 @@ func (ix *Index) contentLoop() {
 				var j bodyJob
 				var dir, name string
 				rows.Scan(&j.id, &dir, &name, &j.size, &j.mtime)
-				if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil && looksText(b) {
-					j.text = string(b)
+				if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil && (looksText(b) || len(b) > 1 && (b[0] == 0xFF && b[1] == 0xFE || b[0] == 0xFE && b[1] == 0xFF) || ansiText(b)) {
+					j.text = decodeText(b)
 				}
 				jobs = append(jobs, j)
 			}
@@ -556,17 +558,35 @@ func (ix *Index) contentLoop() {
 	}
 }
 
+// ansiText: no NUL and (almost) no control bytes: legacy code page text, not binary.
+func ansiText(b []byte) bool {
+	b = b[:min(len(b), 8192)]
+	bad := 0
+	for _, c := range b {
+		if c == 0 {
+			return false
+		}
+		if c < 0x20 && c != '\t' && c != '\n' && c != '\r' && c != '\f' && c != 0x1B {
+			bad++
+		}
+	}
+	return bad*100 <= len(b)
+}
+
 func looksText(b []byte) bool {
 	n := len(b)
 	if n > 8192 {
 		n = 8192
+		for n > 8189 && !utf8.RuneStart(b[n]) { // the cut must not split a rune
+			n--
+		}
 	}
 	for _, c := range b[:n] {
 		if c == 0 {
 			return false
 		}
 	}
-	return utf8.Valid(b[:n]) || n < 8192 && utf8.Valid(b)
+	return utf8.Valid(b[:n]) || len(b) <= 8192 && utf8.Valid(b)
 }
 
 // ---------------------------------------------------------------- queries
@@ -674,7 +694,10 @@ func (ix *Index) search(ctx context.Context, r searchReq) ([]hit, int, error) {
 		} else {
 			where = append(where, `(d.path = ? OR substr(d.path, 1, ?) = ?)`)
 		}
-		args = append(args, in, len(pre), pre)
+		args = append(args, in, utf8.RuneCountInString(pre), pre)
+	}
+	if len(where) == 0 {
+		return nil, 0, nil
 	}
 	q := `SELECT d.path, f.name, f.isdir, f.size, f.mtime FROM ` + from + ` WHERE ` + strings.Join(where, " AND ") + order + ` LIMIT 20000`
 	rows, err := ix.r.QueryContext(ctx, q, args...)
@@ -806,7 +829,7 @@ func (ix *Index) dirSize(dir string) (size, files int64, ok bool) {
 		return 0, 0, false
 	}
 	ix.r.QueryRow(`SELECT coalesce(sum(f.size), 0), count(*) FROM files f WHERE f.isdir = 0 AND f.parent IN
-		(SELECT id FROM dirs WHERE path = ?1 OR substr(path, 1, ?2) = ?3)`, dir, len(pre), pre).Scan(&size, &files)
+		(SELECT id FROM dirs WHERE path = ?1 OR substr(path, 1, ?2) = ?3)`, dir, utf8.RuneCountInString(pre), pre).Scan(&size, &files)
 	return size, files, true
 }
 

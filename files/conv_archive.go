@@ -105,18 +105,23 @@ func unpackOne(src string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	defer r.Close()
 	_, err = io.Copy(w, r)
 	return err
 }
 
-func decompressor(ext string, r io.Reader) (io.Reader, error) {
+func decompressor(ext string, r io.Reader) (io.ReadCloser, error) {
 	switch ext {
 	case ".gz", ".tgz", ".tar.gz":
 		return gzip.NewReader(r)
 	case ".xz", ".txz", ".tar.xz":
-		return xz.NewReader(r)
+		x, err := xz.NewReader(r)
+		if err != nil {
+			return nil, err
+		}
+		return io.NopCloser(x), nil
 	case ".bz2", ".tbz2", ".tar.bz2":
-		return bzip2.NewReader(r), nil
+		return io.NopCloser(bzip2.NewReader(r)), nil
 	case ".zst", ".tzst", ".tar.zst":
 		d, err := zstd.NewReader(r)
 		if err != nil {
@@ -124,7 +129,7 @@ func decompressor(ext string, r io.Reader) (io.Reader, error) {
 		}
 		return d.IOReadCloser(), nil
 	}
-	return r, nil
+	return io.NopCloser(r), nil
 }
 
 // extractAny unpacks an archive into out (made if needed). Entries can't leave it (zip-slip).
@@ -215,6 +220,7 @@ func extractAny(ctx context.Context, src, out string) error {
 		if err != nil {
 			return err
 		}
+		defer dr.Close()
 		tr := tar.NewReader(dr)
 		for {
 			h, err := tr.Next()

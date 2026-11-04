@@ -539,3 +539,10 @@ func TestConvertMoving(t *testing.T) {
 		t.Fatalf("mixed targets: %v", ids(ts))
 	}
 }
+
+func TestOutPathReserves(t *testing.T) {
+	d := t.TempDir()
+	if a, b := outPath(d, "x", ".webp"), outPath(d, "x", ".webp"); a == b {
+		t.Fatalf("same name twice: %s", a)
+	}
+}

@@ -338,7 +338,7 @@
     </div>
 
     <script type="module">
-      import { zebar, widget, send, open, glaze as glazeCmd, openPopup as popup, settings, watchState, json, esc } from './lib/mw4w.js';
+      import { zebar, widget, send, open, glaze as glazeCmd, openPopup as popup, showWin, settings, watchState, json, esc } from './lib/mw4w.js';
       import { svg, volIcon, track } from './lib/icons.js';
       import { liquidGlass, wallpaperPlace } from './lib/glass.js';
 
@@ -392,6 +392,7 @@
       // cover art, app and volume from `mw4w.ps1 media-loop`
       let extra = null;
       if (s.showMedia) {
+        send('media-start');
         const poll = async () => {
           const next = await json('cache/media.json', null);
           if (JSON.stringify(next) !== JSON.stringify(extra)) (extra = next), render();
@@ -514,7 +515,7 @@
         // where the capsule is inside the island window: the island grows out of it
         localStorage.setItem('mw4w.island', JSON.stringify({ t: Date.now(), w: r.width, h: r.height, cx: r.left + r.width / 2 - x, top: r.top - y }));
         await island.setPosition({ type: 'Physical', x: Math.round(pos.x + x * sf), y: Math.round(pos.y + y * sf) });
-        await island.show();
+        await showWin(island);
       }
       // ---- quick panels (quick.html) drop down under their icon: sound, network, power, calendar
       async function openQuick(panel, el) {
@@ -534,7 +535,7 @@
         const y = Math.round(r.bottom - 2);
         localStorage.setItem('mw4w.quick', JSON.stringify({ t: Date.now(), panel, x, y, ox: Math.round(cx - x - 24) }));
         await q.setPosition({ type: 'Physical', x: Math.round(pos.x + x * sf), y: Math.round(pos.y + y * sf) });
-        await q.show();
+        await showWin(q);
       }
 
       // GlazeWM opens a new workspace on the focused monitor: focus this bar's monitor first, like Hyprland

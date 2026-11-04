@@ -316,7 +316,7 @@
     </div>
 
     <script type="module">
-      import { zebar, widget, preloaded, json, send, watchState, esc } from './lib/mw4w.js';
+      import { zebar, widget, preloaded, json, send, watchState, esc, hideWin } from './lib/mw4w.js';
       import { svg, volIcon, fmt, track } from './lib/icons.js';
       import { liquidGlass } from './lib/glass.js';
 
@@ -341,7 +341,7 @@
       if (preloaded)
         (async () => {
           for (let i = 0; i < 100; i++, await new Promise(r => setTimeout(r, 50))) if (await win.isVisible()) break;
-          await win.hide();
+          await hideWin(win);
           document.documentElement.classList.remove('preload');
         })();
 
@@ -472,16 +472,18 @@
         poll();
         render();
         requestAnimationFrame(marquee);
-        ticker = setInterval(() => (render(), (tick = (tick + 1) % 2) || poll()), 250);
+        away = 0;
+        // pointer never entered / left from the transparent margin: no mouseleave, so close after ~1s off the card
+        ticker = setInterval(() => (render(), (tick = (tick + 1) % 2) || poll(), card.matches(':hover') || document.querySelector('.drag') ? (away = 0) : ++away >= 4 && close()), 250);
       }
-      let tick = 0;
+      let tick = 0, away = 0;
 
       function close() {
         if (!opened) return;
         opened = false;
         clearInterval(ticker);
         collapse();
-        setTimeout(() => !opened && win.hide(), 280);
+        setTimeout(() => !opened && hideWin(win), 280);
       }
 
       // the bar shows this window under the cursor: the first mouse move opens it
@@ -496,7 +498,7 @@
       let stale = 0;
       setInterval(async () => {
         if (opened || !(await win.isVisible())) return (stale = 0);
-        if (++stale >= 3) (stale = 0), win.hide();
+        if (++stale >= 3) (stale = 0), hideWin(win);
       }, 500);
 
       // ---- controls
@@ -541,6 +543,7 @@
           el.classList.remove('drag');
           fn(frac(e), true);
         });
+        el.addEventListener('lostpointercapture', () => el.classList.remove('drag'));
       }
 
       draggable($('seek'), (f, final) => {

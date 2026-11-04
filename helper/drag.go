@@ -192,6 +192,27 @@ func dragger() {
 	moveWin := func(w edgeWin, r rect) {
 		setPos.Call(w.h, 0, uintptr(r.l), uintptr(r.t), uintptr(r.r-r.l), uintptr(r.b-r.t), 0x4000|0x10|0x4) // ASYNCWINDOWPOS|NOACTIVATE|NOZORDER
 	}
+	finish := func() {
+		if id != "" && preview {
+			cmd := ""
+			for _, s := range splits {
+				if s.moved != 0 {
+					cmd += fmt.Sprintf(" --%s %+dpx", map[bool]string{false: "width", true: "height"}[s.vertical], s.grow*s.moved)
+				}
+			}
+			if cmd != "" && ipc != nil {
+				ipc.ask("command --id " + id + " resize" + cmd) // GlazeWM lays out what the preview showed
+			}
+			if gh != nil {
+				gh.done()
+				gh = nil
+			}
+		} else if id == "" {
+			notify.Call(0x000B, d.win, 0, 0) // EVENT_SYSTEM_MOVESIZEEND, after the last frame
+		}
+		d.win = 0
+		dragging.Store(false)
+	}
 	for range jobWake {
 		jobMu.Lock()
 		j := job
@@ -199,6 +220,9 @@ func dragger() {
 		jobMu.Unlock()
 
 		if j.begin {
+			if d.win != 0 {
+				finish() // the previous drag's end was overwritten by this begin
+			}
 			d, sx, sy, sent, id = j, 0, 0, [2]int32{}, ""
 			dragging.Store(true)
 			windowRect.Call(d.win, uintptr(unsafe.Pointer(&r0)))
@@ -275,25 +299,7 @@ func dragger() {
 			}
 		}
 		if j.end && d.win != 0 {
-			if id != "" && preview {
-				cmd := ""
-				for _, s := range splits {
-					if s.moved != 0 {
-						cmd += fmt.Sprintf(" --%s %+dpx", map[bool]string{false: "width", true: "height"}[s.vertical], s.grow*s.moved)
-					}
-				}
-				if cmd != "" && ipc != nil {
-					ipc.ask("command --id " + id + " resize" + cmd) // GlazeWM lays out what the preview showed
-				}
-				if gh != nil {
-					gh.done()
-					gh = nil
-				}
-			} else if id == "" {
-				notify.Call(0x000B, d.win, 0, 0) // EVENT_SYSTEM_MOVESIZEEND, after the last frame
-			}
-			d.win = 0
-			dragging.Store(false)
+			finish()
 		}
 		if !preview || id == "" {
 			time.Sleep(5 * time.Millisecond) // live: don't flood the app or GlazeWM

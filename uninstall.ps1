@@ -22,7 +22,8 @@ Get-Process zebar, winmask, mw4w-shell, mw4w-files -ErrorAction SilentlyContinue
 foreach ($cls in 'Directory', 'Drive') {
   $shell = "HKCU:\Software\Classes\$cls\shell"
   if (Test-Path "$shell\mw4wfiles") { Remove-Item -Recurse -Force "$shell\mw4wfiles" }
-  if ((Get-ItemProperty $shell -ErrorAction SilentlyContinue).'(default)' -eq 'mw4wfiles') { Remove-ItemProperty $shell '(default)' }
+  if ((Get-ItemProperty $shell -ErrorAction SilentlyContinue).'(default)' -eq 'mw4wfiles') { # Remove-ItemProperty can't delete a key's default value: use the registry API
+    $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Classes\$cls\shell", $true); $k.DeleteValue(''); $k.Close() }
 }
 Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA 'mw4w-files') -ErrorAction SilentlyContinue
 Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 'MW4W-GlazeWM' -ErrorAction SilentlyContinue

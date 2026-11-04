@@ -237,7 +237,7 @@
         list.innerHTML = items
           .map((it, i) => {
             const pic = it.icon
-              ? `<img src="${it.icon}" onerror="this.outerHTML='<div class=av>${esc(it.name[0] ?? '?')}</div>'" />`
+              ? `<img src="${it.icon}" data-l="${esc(it.name[0] ?? '?')}" onerror="const d=document.createElement('div');d.className='av';d.textContent=this.dataset.l;this.replaceWith(d)" />`
               : `<div class="av ic">&#x${it.glyph ?? (it.kind === 'win' ? 'E7C4' : 'E756')};</div>`;
             return `<div class="row ${i === sel ? 'sel' : ''}" data-i="${i}">${pic}<span class="name">${esc(it.name)}</span>${it.sub ? `<span class="sub">${esc(it.sub)}</span>` : ''}</div>`;
           })
@@ -260,11 +260,7 @@
           const ws = glaze.output?.allWorkspaces.find(w => JSON.stringify(w).includes(it.id));
           if (ws && !ws.isDisplayed) send('slide', b64(`focus --workspace ${ws.name}\nfocus --container-id ${it.id}`));
           else glaze.output?.runCommand(`focus --container-id ${it.id}`);
-        } else if (glaze.output) {
-          glaze.output.runCommand(`shell-exec ${it.name}`); // instant, like Win+R
-        } else {
-          mw4w('run', b64(it.name));
-        }
+        } else send('run-now', b64(it.name)); // not shell-exec: a bad name freezes GlazeWM behind an error dialog
       }
 
       const setMode = m => ((mode = m), (sel = 0), render(), q.focus());

@@ -58,13 +58,21 @@ func (t *thumbber) get(path string, px int) (string, []byte) {
 	c := &thumbCall{done: make(chan struct{})}
 	t.inflt[key] = c
 	t.mu.Unlock()
+	defer func() { // also on panic, or later requests for this key wait forever
+		t.mu.Lock()
+		delete(t.inflt, key)
+		t.mu.Unlock()
+		close(c.done)
+	}()
 
-	t.sem <- struct{}{}
-	img, err := shellThumb(path, px)
-	if img == nil {
-		img, err = decodeThumb(path, px)
-	}
-	<-t.sem
+	img, err := func() (image.Image, error) {
+		t.sem <- struct{}{}
+		defer func() { <-t.sem }()
+		if img, err := shellThumb(path, px); img != nil {
+			return img, err
+		}
+		return decodeThumb(path, px)
+	}()
 	if err == nil && img != nil {
 		c.mime, c.data = encodeThumb(img)
 		if c.data != nil {
@@ -74,10 +82,6 @@ func (t *thumbber) get(path string, px int) (string, []byte) {
 			})
 		}
 	}
-	t.mu.Lock()
-	delete(t.inflt, key)
-	t.mu.Unlock()
-	close(c.done)
 	return c.mime, c.data
 }
 

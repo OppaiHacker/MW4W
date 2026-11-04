@@ -141,9 +141,23 @@ func findTarget(paths []string, id string) (target, bool) {
 	return target{}, false
 }
 
+// ponytail: names handed out stay reserved for the run, the map only grows (bounded by conversions per run).
+var (
+	outMu    sync.Mutex
+	outTaken = map[string]bool{}
+)
+
 // outPath: name.ext next to the source, never over an existing file.
 func outPath(dir, name, ext string) string {
-	return uniquePath(filepath.Join(dir, name+ext))
+	outMu.Lock()
+	defer outMu.Unlock()
+	stem := filepath.Join(dir, name)
+	p := uniquePath(stem + ext)
+	for i := 2; outTaken[strings.ToLower(p)]; i++ {
+		p = uniquePath(fmt.Sprintf("%s (%d)%s", stem, i, ext))
+	}
+	outTaken[strings.ToLower(p)] = true
+	return p
 }
 
 // writeOut creates p only if it's new and removes it again when writing fails (no half files).
@@ -205,7 +219,11 @@ func (js *jobs) start(paths []string, t target, done func(*job)) *job {
 		finish := func(out []string, err error) {
 			js.mu.Lock()
 			j.Done++
-			j.Out = append(j.Out, out...)
+			for _, o := range out {
+				if _, e := os.Lstat(o); e == nil {
+					j.Out = append(j.Out, o)
+				}
+			}
 			if err != nil {
 				j.Errors = append(j.Errors, err.Error())
 			}

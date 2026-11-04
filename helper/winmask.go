@@ -288,11 +288,7 @@ func onShow(_, _, hwnd, idObject, _, _, _ uintptr) uintptr {
 	}
 	t := title(hwnd)
 	if t == "Zebar - mw4w / island" {
-		// the media island opens on hover: it must never take the focus from the app under it
-		const gwlExStyle, wsExNoActivate = ^uintptr(19), 0x08000000 // GWL_EXSTYLE = -20
-		if ex, _, _ := getLong.Call(hwnd, gwlExStyle); ex&wsExNoActivate == 0 {
-			setLong.Call(hwnd, gwlExStyle, ex|wsExNoActivate)
-		}
+		noActivate(hwnd)
 		return 0
 	}
 	if !strings.HasPrefix(t, "Zebar - mw4w / ") || t == "Zebar - mw4w / bar" || t == "Zebar - mw4w / dock" {
@@ -301,6 +297,14 @@ func onShow(_, _, hwnd, idObject, _, _, _ uintptr) uintptr {
 	placePopup(hwnd)
 	focusWindow(hwnd)
 	return 0
+}
+
+// noActivate: the media island opens on hover, it must never take the focus from the app under it.
+func noActivate(h uintptr) {
+	const gwlExStyle, wsExNoActivate = ^uintptr(19), 0x08000000 // GWL_EXSTYLE = -20
+	if ex, _, _ := getLong.Call(h, gwlExStyle); h != 0 && ex&wsExNoActivate == 0 {
+		setLong.Call(h, gwlExStyle, ex|wsExNoActivate)
+	}
 }
 
 // placePopup moves a popup to the monitor the cursor is on (Zebar presets pin them to the
@@ -384,6 +388,7 @@ func popupWindow(name string) uintptr {
 func togglePopup(h uintptr) {
 	if fg, _, _ := getFg.Call(); fg == h {
 		showWindow.Call(h, 0) // the page sees the blur and resets itself
+		refocusGlaze()
 		return
 	}
 	placePopup(h)
@@ -391,7 +396,33 @@ func togglePopup(h uintptr) {
 	focusWindow(h)
 }
 
-var envVar = regexp.MustCompile(`%([^%]+)%`)
+// refocusGlaze: SW_HIDE leaves the foreground to whatever is next in z-order, and the
+// page's own close can't restore it (already hidden). Popups aren't managed by
+// GlazeWM, so its focused container is still where the user was.
+func refocusGlaze() {
+	g, err := dialGlaze()
+	if err != nil {
+		return
+	}
+	defer g.c.Close()
+	b, err := g.query("query focused")
+	if err != nil {
+		return
+	}
+	var r struct {
+		Data struct{ Focused struct{ Type, ID, Name string } }
+	}
+	if json.Unmarshal(b, &r) != nil {
+		return
+	}
+	if f := r.Data.Focused; f.Type == "window" {
+		g.ask("command focus --container-id " + f.ID)
+	} else if f.Type == "workspace" {
+		g.ask("command focus --workspace " + f.Name)
+	}
+}
+
+var envVar =regexp.MustCompile(`%([^%]+)%`)
 
 // launch runs a "shell-exec" keybind with CreateProcess (~50ms here). GlazeWM
 // uses ShellExecuteEx: ~0.3s, its main loop waits on it, and a program it can't
@@ -579,6 +610,8 @@ func main() {
 		winEventHook.Call(0x800B, 0x800B, 0, syscall.NewCallback(onLocation), 0, 0, 0)
 		pump()
 	}()
+	// Zebar showed it before we started (logon): onShow never saw it
+	noActivate(popupWindow("island"))
 	go dragger()
 	go redrawer()
 	go actor()

@@ -59,6 +59,9 @@ func readData(p string) (any, error) {
 		return nil, err
 	}
 	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
+	if ext == ".csv" || ext == ".tsv" {
+		b = []byte(decodeText(b)) // cp1250 / UTF-16 from Excel
+	}
 	var v any
 	switch ext {
 	case ".json":
@@ -182,10 +185,11 @@ func asRecords(v any) any {
 }
 
 func scalar(s string) any {
-	if n, err := strconv.ParseInt(s, 10, 64); err == nil && (s == "0" || !strings.HasPrefix(s, "0")) {
+	lead0 := len(s) > 1 && s[0] == '0' && s[1] >= '0' && s[1] <= '9'
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil && !lead0 {
 		return n
 	}
-	if f, err := strconv.ParseFloat(s, 64); err == nil && !strings.HasPrefix(s, "0") && strings.ContainsAny(s, ".eE") {
+	if f, err := strconv.ParseFloat(s, 64); err == nil && !lead0 && strings.ContainsAny(s, ".eE") {
 		return f
 	}
 	switch s {

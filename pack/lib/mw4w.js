@@ -46,14 +46,23 @@ export const send = (cmd, arg = '') => glaze(`shell-exec ${packDir}\\bin\\winmas
 const zstate = window.__ZEBAR_STATE ?? JSON.parse(sessionStorage.getItem('ZEBAR_STATE') ?? '{}');
 export const preloaded = zstate.openOptions?.preset === 'preload';
 
+/**
+ * Hides win even when Zebar showed it natively (its tool-window setup at startup hides and
+ * shows it again): tao still thinks it's hidden and skips a plain hide(), leaving an invisible
+ * topmost window that eats clicks. show() syncs its state first (no-op on screen).
+ */
+export const hideWin = async win => (await win.isVisible()) && (await win.show(), await win.hide(), true);
+/** Shows win even when winmask hid it natively (a popup's key pressed again): tao would skip show(). */
+export const showWin = async win => ((await win.isVisible()) || (await win.hide()), win.show());
+
 const popupWins = {};
 /** Shows popup `name` (winmask focuses it), starting it if it isn't preloaded. */
 export async function openPopup(name) {
   try {
-    if (popupWins[name]) return await popupWins[name].show();
+    if (popupWins[name]) return await showWin(popupWins[name]);
   } catch {} // closed since: look again
   for (const w of await widget.tauriWindow.constructor.getAll())
-    if ((await w.title()) === `Zebar - mw4w / ${name}`) return (popupWins[name] = w).show();
+    if ((await w.title()) === `Zebar - mw4w / ${name}`) return showWin((popupWins[name] = w));
   return zebar.startWidgetPreset(name, 'default');
 }
 
@@ -99,14 +108,13 @@ export function watchState(cb) {
 export function popup({ blur = true, onHide } = {}) {
   const win = widget.tauriWindow;
   // winmask shows popups natively, so tao may still think the window is hidden
-  // and would skip hide(): show() syncs its state first (no-op on screen)
-  const hide = async () => (await win.isVisible()) && (await win.show(), await win.hide(), true);
+  const hide = () => hideWin(win);
   // Zebar shows the window a while after it starts the page: wait for that, hide
   // it, then let the page paint (the head script keeps it invisible until then)
   if (preloaded)
     (async () => {
       for (let i = 0; i < 100; i++, await new Promise(r => setTimeout(r, 50))) if (await win.isVisible()) break;
-      await win.hide();
+      await hideWin(win);
       document.documentElement.classList.remove('preload');
     })();
   const close = async () => {

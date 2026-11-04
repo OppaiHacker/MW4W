@@ -408,14 +408,14 @@
       let pwFor = null; // ssid whose password field is open
       let month = 0; // calendar: months from now
 
-      const close = popup({
-        onHide() {
-          localStorage.setItem('mw4w.quick.closed', JSON.stringify({ panel: spec.panel, t: Date.now() }));
-          pwFor = null;
-          month = 0;
-          clearInterval(ticker);
-        },
-      });
+      // page closed itself (onHide) or winmask hid the window natively (document.hidden)
+      function reset() {
+        localStorage.setItem('mw4w.quick.closed', JSON.stringify({ panel: spec.panel, t: Date.now() }));
+        pwFor = null;
+        month = 0;
+        clearInterval(ticker);
+      }
+      const close = popup({ onHide: reset });
 
       // ---- data from mw4w.ps1 (quick / wifi-scan) while open
       let ticker;
@@ -445,7 +445,7 @@
         glass.layout();
       }
       addEventListener('storage', e => e.key === 'mw4w.quick' && opened());
-      document.addEventListener('visibilitychange', () => !document.hidden && opened());
+      document.addEventListener('visibilitychange', () => (document.hidden ? reset() : opened()));
 
       // ---- throttled sends for sliders (the worker queues every line)
       const throttles = {};

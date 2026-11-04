@@ -97,7 +97,7 @@
       <div id="apps" style="display: contents"></div>
     </div>
     <script type="module">
-      import { zebar, widget, send, b64, settings, watchState, esc } from './lib/mw4w.js';
+      import { zebar, widget, send, b64, settings, watchState, esc, hideWin, showWin } from './lib/mw4w.js';
       import { liquidGlass, wallpaperPlace } from './lib/glass.js';
 
       if (!(await settings()).dock) widget.close();
@@ -123,7 +123,10 @@
       watchState((st, changed) => {
         if (changed) return location.reload();
         // game mode / bar hidden: GlazeWM drops the bottom gap, so get out of the way
-        dock.hidden = st.gamemode || st.barHidden;
+        // the transparent window still eats clicks in its 88px strip: hide the window too
+        const off = st.gamemode || st.barHidden;
+        dock.hidden = off;
+        off ? hideWin(widget.tauriWindow) : showWin(widget.tauriWindow);
       });
 
       // Icons: cache/icons/proc-<name>.png (64px), made on demand by `mw4w.ps1 winicons`.

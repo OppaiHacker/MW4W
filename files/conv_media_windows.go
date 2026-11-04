@@ -376,6 +376,11 @@ func videoFrames(p string, maxSide int) (frameFn, error) {
 					return false
 				}
 			}
+			defer func() {
+				if r := recover(); r != nil {
+					send(frame{err: fmt.Errorf("the file is damaged (%v)", r)})
+				}
+			}()
 			done, err := mfThread()
 			if err != nil {
 				send(frame{err: err})

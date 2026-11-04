@@ -255,14 +255,28 @@ func letterbox(dst *image.RGBA, img image.Image) {
 func rows(h int, fn func(y0, y1 int)) {
 	n := max(1, min(h, runtime.NumCPU()))
 	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var p any
 	for i := 0; i < n; i++ {
 		wg.Add(1)
 		go func(y0, y1 int) {
 			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					mu.Lock()
+					if p == nil {
+						p = r
+					}
+					mu.Unlock()
+				}
+			}()
 			fn(y0, y1)
 		}(h*i/n, h*(i+1)/n)
 	}
 	wg.Wait()
+	if p != nil {
+		panic(p) // re-raise on the caller's goroutine, where convert's recover is
+	}
 }
 
 // half: 2x2 boxes averaged.

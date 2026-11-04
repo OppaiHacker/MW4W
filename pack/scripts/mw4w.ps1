@@ -5,7 +5,7 @@
 #   power <lock|logout|sleep|hibernate|reboot|shutdown>
 #   kill-active | empty-workspace | gamemode | bar-restart | bar-toggle
 #   set <base64-json> | toggle <setting> | run <base64-cmd> | launch <appid> | winicons
-#   media-loop | media-seek <seconds> | media-volume <0-100> | updates | shell <on|off> | autostart | glaze-start
+#   media-loop | media-start | media-seek <seconds> | media-volume <0-100> | updates | shell <on|off> | autostart | glaze-start
 #   quick | app-audio <b64> | audio-default <b64 id> | power-mode <0-2> | brightness <0-100> | radio <wifi|bluetooth> <on|off>
 #   wifi-scan | wifi-connect <b64 {ssid, pass}> | wifi-disconnect
 #   displays | display-set <b64 {displays, workspaces}> | display-keep | display-undo | display-sync | display-topology <extend|clone|internal|external>
@@ -508,13 +508,13 @@ function Get-MediaState {
     album   = $p.AlbumTitle
     app     = $app.name
     icon    = $app.icon
-    cover   = $(if ($script:CoverKey -eq $key) { $script:Cover })
+    cover   = if ($script:CoverKey -eq $key) { $script:Cover } else { $null }
     playing = ("$($pb.PlaybackStatus)" -eq 'Playing')
     canSeek = [bool]$pb.Controls.IsPlaybackPositionEnabled
     pos     = [Math]::Round(($t.Position - $t.StartTime).TotalSeconds, 1)
     len     = [Math]::Round(($t.EndTime - $t.StartTime).TotalSeconds, 1)
     at      = $at
-    vol     = $(if ($vol -ge 0) { $vol })
+    vol     = if ($vol -ge 0) { $vol } else { $null }
   }
 }
 
@@ -985,6 +985,7 @@ function Invoke-Mw4w([string]$Cmd, [string]$Arg) {
     'toggle' { $v = -not (Get-Settings).$Arg; Set-Settings ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{ $Arg = $v } | ConvertTo-Json)))) }
     'winicons' { Update-WinIcons }
     'media-loop' { Media-Loop }
+    'media-start' { Start-Self 'media-loop' }  # from the bar: never run media-loop itself in the warm worker (it never returns)
     'media-seek' { Media-Seek ([double]::Parse($Arg, [Globalization.CultureInfo]::InvariantCulture)) }
     'media-volume' { Media-Volume ([int]$Arg) }
     'updates' { Start-Self 'updates-now' }  # winget takes seconds: not in the warm worker
@@ -1040,7 +1041,9 @@ if ($Cmd -eq 'serve') {
   # warm up: JSON cmdlets, System.Drawing, Native.cs, the WebSocket client
   Get-Settings | ConvertTo-Json | Out-Null; Load-Native
   try { Glaze-Ipc 'query focused' | Out-Null; Invoke-Mw4w selftest | Out-Null; Get-GlazeYaml | Out-Null; Get-State | ConvertTo-Json | Out-Null } catch { }
-  while ($null -ne ($line = [Console]::In.ReadLine())) {
+  # winmask writes UTF-8; [Console]::In would decode it with the OEM code page (paths with ł, ą... broke)
+  $stdin = New-Object IO.StreamReader ([Console]::OpenStandardInput()), (New-Object Text.UTF8Encoding $false)
+  while ($null -ne ($line = $stdin.ReadLine())) {
     $c, $a = $line.Split(' ', 2)
     try { Run-Mw4w $c "$a" | Out-Null } catch { }
   }

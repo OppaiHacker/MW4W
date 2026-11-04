@@ -119,7 +119,13 @@ func (a *App) preview(path string) (*preview, error) {
 		f.Close()
 		b = b[:n]
 		p.Cut = int64(n) < p.Size
-		if !looksText(b) {
+		bom16 := len(b) >= 2 && (b[0] == 0xFF && b[1] == 0xFE || b[0] == 0xFE && b[1] == 0xFF)
+		if bom16 {
+			b = []byte(decodeText(b))
+		}
+		if !bom16 && !looksText(b) && ansiText(b) {
+			b = []byte(decodeText(b))
+		} else if !bom16 && !looksText(b) {
 			p.Kind = "file"
 			p.Hex = hexDump(b[:min(n, 512)])
 			break
