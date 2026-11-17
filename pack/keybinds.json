@@ -4,6 +4,7 @@
   { "group": "Applications", "keys": ["lwin+e"], "desc": "File manager", "cmd": ["shell-exec {files}"] },
   { "group": "Applications", "keys": ["lwin+control+c"], "desc": "Calculator", "cmd": ["shell-exec {calculator}"] },
   { "group": "Applications", "keys": ["lwin+control+enter", "lwin+shift+enter"], "desc": "App launcher (rofi)", "cmd": ["@widget launcher"] },
+  { "group": "Applications", "keys": ["lwin+rcontrol"], "desc": "Windows Start menu", "native": true },
   { "group": "Applications", "keys": ["lwin+v"], "desc": "Clipboard history", "native": true },
   { "group": "Applications", "keys": ["lwin+oem_period"], "desc": "Emoji picker", "native": true },
   { "group": "Applications", "keys": ["lwin+n"], "desc": "Notification center", "native": true },

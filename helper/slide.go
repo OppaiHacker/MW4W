@@ -110,7 +110,7 @@ func takeOver(cmd []string) bool {
 var keyNames = map[string]uint32{"tab": 0x09, "enter": 0x0D, "escape": 0x1B, "space": 0x20, "print_screen": 0x2C,
 	"left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "delete": 0x2E, "insert": 0x2D, "home": 0x24, "end": 0x23,
 	"page_up": 0x21, "page_down": 0x22, "backspace": 0x08, "oem_tilde": 0xC0, "oem_period": 0xBE, "oem_comma": 0xBC,
-	"oem_minus": 0xBD, "oem_plus": 0xBB, "oem_1": 0xBA, "oem_2": 0xBF, "oem_4": 0xDB, "oem_5": 0xDC, "oem_6": 0xDD, "oem_7": 0xDE}
+	"oem_minus": 0xBD, "oem_plus": 0xBB, "oem_1": 0xBA, "oem_2": 0xBF, "oem_4": 0xDB, "oem_5": 0xDC, "oem_6": 0xDD, "oem_7": 0xDE, "rcontrol": 0xA3}
 
 // parseKey reads "lwin+shift+a". vk 0: a key name we don't know.
 func parseKey(k string) (c combo, win bool) {

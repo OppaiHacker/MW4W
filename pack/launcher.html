@@ -161,6 +161,8 @@
           sel = 0;
           apps = await json('cache/apps.json', apps);
           render();
+          // rescan Start apps while hidden: new installs show up next open
+          mw4w('cache').then(async () => ((apps = await json('cache/apps.json', apps)), render()));
           q.focus();
         },
       });
@@ -212,7 +214,6 @@
             .filter(x => x.m >= 0)
             .map(({ a, m }) => ({ a, s: m + Math.min(uses[a.id] || 0, 50) * (text ? 2 : 20) }))
             .sort((x, y) => y.s - x.s || x.a.name.localeCompare(y.a.name))
-            .slice(0, 60)
             .map(({ a }) => ({ kind: 'app', id: a.id, name: a.name, icon: a.icon }));
         }
         if (mode === 'mw4w') {

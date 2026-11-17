@@ -90,7 +90,7 @@
       import { json, popup, esc } from './lib/mw4w.js';
 
       popup();
-      const names = { lwin: 'SUPER', rwin: 'SUPER', control: 'CTRL', alt: 'ALT', shift: 'SHIFT', enter: 'Enter', print_screen: 'Print', oem_period: '.', oem_tilde: '`', tab: 'Tab', space: 'Space', left: '←', right: '→', up: '↑', down: '↓' };
+      const names = { lwin: 'SUPER', rwin: 'SUPER', control: 'CTRL', rcontrol: 'Right CTRL', alt: 'ALT', shift: 'SHIFT', enter: 'Enter', print_screen: 'Print', oem_period: '.', oem_tilde: '`', tab: 'Tab', space: 'Space', left: '←', right: '→', up: '↑', down: '↓' };
       const pretty = k => k.split('+').map(p => `<kbd>${esc(names[p] ?? p.toUpperCase())}</kbd>`).join('');
 
       // Rows without desc continue the previous one (e.g. SUPER+1..0) - show just the first.
