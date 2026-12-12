@@ -1448,8 +1448,10 @@ async function runSearch() {
   if (inDir && !indexed(inDir)) {
     const d = S.cache.get(inDir)?.d || (await fetchDir(inDir).catch(() => null));
     if (gen !== S.token) return;
-    const words = q.toLowerCase().split(/\s+/);
-    const items = d ? rowsToItems(d).filter((it) => words.every((w) => it.name.toLowerCase().includes(w))) : [];
+    // folded like the index (fold() in index.go): "lodz" finds "Łódź"
+    const fold = (t) => t.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l').replace(/đ/g, 'd').replace(/ħ/g, 'h').replace(/ŧ/g, 't').replace(/ø/g, 'o').replace(/ı/g, 'i');
+    const words = fold(q).split(/\s+/);
+    const items = d ? rowsToItems(d).filter((it) => words.every((w) => fold(it.name).includes(w))) : [];
     items.forEach((it) => (it.loc = inDir));
     setItems(items);
     stat.textContent = `${items.length} in this folder (not indexed)`;

@@ -72,6 +72,7 @@ The bar's icons drop down panels (`quick.html`) instead of opening Windows Setti
 | network | **Network**: Wi-Fi and Bluetooth switches, connection and traffic, Wi-Fi list — click to connect (password field for new networks), click the connected one to disconnect |
 | battery | **Power**: charge, time left, health, draw, brightness (laptop screens) and power mode (efficiency / balanced / performance) |
 | clock | **Calendar** |
+| timer | **Timer and stopwatch**: presets, ±1 min (or scroll), start/pause/reset. The time left shows on the bar; when it ends the bar beeps and lights up, click to stop. Right click = start/pause. No Clock app needed (LTSC has none) |
 
 Zebar's providers give volume, devices, network and battery; `mw4w.ps1` adds the rest (Core Audio sessions, `IPolicyConfig`
 for the default device, WinRT `WiFiAdapter` and `Radio`, the power mode overlay, WMI brightness) through `cache/quick.json`

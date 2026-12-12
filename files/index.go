@@ -4,7 +4,8 @@ package main
 //
 //	dirs(id, path)                     one row per folder
 //	files(id, parent, name, ext, ...)  one row per entry, UNIQUE(parent, name)
-//	names                              FTS5 trigram over files.name: substring search in ~ms
+//	names                              FTS5 trigram over fold(files.name) (lower case, no diacritics:
+//	                                   "zazolc" finds "Zażółć"): substring search in ~ms
 //	                                   (the first scan fills it in one rebuild: 10x faster than per row)
 //	body                               FTS5 (contentless) over the text of small text/code files
 //
@@ -15,6 +16,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -25,9 +27,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
 
 const schema = `
@@ -36,10 +39,11 @@ CREATE TABLE IF NOT EXISTS files(
   id INTEGER PRIMARY KEY, parent INT NOT NULL, name TEXT NOT NULL, ext TEXT NOT NULL,
   isdir INT NOT NULL, hidden INT NOT NULL, size INT NOT NULL, mtime INT NOT NULL, UNIQUE(parent, name));
 CREATE INDEX IF NOT EXISTS files_mtime ON files(mtime);
-CREATE VIRTUAL TABLE IF NOT EXISTS names USING fts5(name, content='files', content_rowid='id', tokenize='trigram');
+CREATE VIEW IF NOT EXISTS fnames AS SELECT id, fold(name) AS name FROM files;
+CREATE VIRTUAL TABLE IF NOT EXISTS names USING fts5(name, content='fnames', content_rowid='id', tokenize='trigram');
 DROP TRIGGER IF EXISTS files_ai;
 CREATE TRIGGER IF NOT EXISTS files_ad AFTER DELETE ON files BEGIN
-  INSERT INTO names(names, rowid, name) VALUES ('delete', old.id, old.name);
+  INSERT INTO names(names, rowid, name) VALUES ('delete', old.id, fold(old.name));
   DELETE FROM body WHERE rowid = old.id; DELETE FROM bodyver WHERE id = old.id; END;
 CREATE VIRTUAL TABLE IF NOT EXISTS body USING fts5(text, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
 CREATE TABLE IF NOT EXISTS bodyver(id INTEGER PRIMARY KEY, size INT, mtime INT);
@@ -48,6 +52,39 @@ CREATE TABLE IF NOT EXISTS opened(path TEXT PRIMARY KEY, ts INT);
 CREATE TABLE IF NOT EXISTS thumbs(key TEXT PRIMARY KEY, mime TEXT, data BLOB, ts INT);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 `
+
+// foldPairs: letters and the plain letter fold() turns them into
+var foldPairs = []string{"àáâãäåāăą", "a", "çćĉċč", "c", "ďđ", "d", "èéêëēĕėęě", "e", "ĝğġģ", "g", "ĥħ", "h",
+	"ìíîïĩīĭįı", "i", "ĵ", "j", "ķ", "k", "ĺļľŀł", "l", "ñńņň", "n", "òóôõöøōŏő", "o", "ŕŗř", "r",
+	"śŝşšș", "s", "ţťŧț", "t", "ùúûüũūŭůűų", "u", "ŵ", "w", "ýÿŷ", "y", "źżž", "z"}
+
+var foldMap = func() map[rune]rune {
+	m := map[rune]rune{}
+	for i := 0; i < len(foldPairs); i += 2 {
+		for _, r := range foldPairs[i] {
+			m[r] = rune(foldPairs[i+1][0])
+		}
+	}
+	return m
+}()
+
+// fold: lower case without diacritics, for name search ("lodz" finds "Łódź")
+func fold(s string) string {
+	return strings.Map(func(r rune) rune {
+		r = unicode.ToLower(r)
+		if f, ok := foldMap[r]; ok {
+			return f
+		}
+		return r
+	}, s)
+}
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("fold", 1, func(_ *sqlite.FunctionContext, a []driver.Value) (driver.Value, error) {
+		s, _ := a[0].(string)
+		return fold(s), nil
+	})
+}
 
 type Config struct {
 	Roots        []string `json:"roots"`
@@ -120,9 +157,15 @@ func openIndex(dataDir string) (*Index, error) {
 	}
 	r.SetMaxOpenConns(runtime.NumCPU())
 	ix := &Index{r: r, w: w, jobs: make(chan any, 512), kick: make(chan struct{}, 1)}
-	var n int64
+	var n, ver int64
+	w.QueryRow(`PRAGMA user_version`).Scan(&ver)
+	if ver < 1 { // names before fold(): made again by the first scan, LIKE meanwhile
+		w.Exec(`DROP TABLE IF EXISTS names; DROP TRIGGER IF EXISTS files_ad`)
+		w.Exec(schema)
+		w.Exec(`PRAGMA user_version = 1`)
+	}
 	r.QueryRow(`SELECT count(*) FROM files`).Scan(&n)
-	ix.bulk.Store(n == 0)
+	ix.bulk.Store(n == 0 || ver < 1)
 	ix.nFiles.Store(n)
 	r.QueryRow(`SELECT count(*) FROM dirs`).Scan(&n)
 	ix.nDirs.Store(n)
@@ -459,7 +502,7 @@ func (ix *Index) apply(tx *sql.Tx, st *stmts, s dirScan) (newDirs []string, chan
 			res, err := st.ins.Exec(id, e.name, extOf(e.name, e.dir), b2i(e.dir), b2i(e.hidden), e.size, e.mtime)
 			if err == nil && !ix.bulk.Load() {
 				fid, _ := res.LastInsertId()
-				st.name.Exec(fid, e.name)
+				st.name.Exec(fid, fold(e.name))
 			}
 			ix.nFiles.Add(1)
 			changed = true
@@ -651,6 +694,9 @@ func (ix *Index) search(ctx context.Context, r searchReq) ([]hit, int, error) {
 		args = append(args, strings.Join(terms, " "))
 		order = ` ORDER BY body.rank`
 	} else {
+		for i, w := range words {
+			words[i] = fold(w) // names are searched folded: "lodz" and "łódź" find "Łódź"
+		}
 		var terms []string
 		for _, w := range words {
 			if utf8.RuneCountInString(w) >= 3 && !ix.bulk.Load() {
@@ -664,7 +710,7 @@ func (ix *Index) search(ctx context.Context, r searchReq) ([]hit, int, error) {
 		}
 		for _, w := range words {
 			if utf8.RuneCountInString(w) < 3 || ix.bulk.Load() { // too short for trigrams: a scan, still fast
-				where = append(where, `f.name LIKE ? ESCAPE '\'`)
+				where = append(where, `fold(f.name) LIKE ? ESCAPE '\'`)
 				args = append(args, "%"+likeEsc(w)+"%")
 			}
 		}
@@ -711,7 +757,7 @@ func (ix *Index) search(ctx context.Context, r searchReq) ([]hit, int, error) {
 		var h hit
 		rows.Scan(&h.Dir, &h.Name, &h.IsDir, &h.Size, &h.Mtime)
 		if !r.Content {
-			h.score = nameScore(strings.ToLower(h.Name), words)
+			h.score = nameScore(fold(h.Name), words)
 			if !under(h.Dir, home) {
 				h.score += 4
 			}
