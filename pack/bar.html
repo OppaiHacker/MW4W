@@ -575,7 +575,8 @@
           case 'timer':
             return open('ms-clock:');
           case 'updates':
-            return send('run', btoa('winget upgrade --all'));
+            // a visible console: a fresh winget (LTSC) asks to accept the source agreements first
+            return glaze('shell-exec powershell -NoExit -Command winget upgrade --all --accept-source-agreements --accept-package-agreements');
           case 'network':
             return openQuick('network', el);
           case 'battery':

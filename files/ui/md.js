@@ -3,11 +3,27 @@
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+// Relative image paths resolve against the markdown file's folder (mdDir) to /raw; other schemes stay blocked.
+let mdDir = '';
+function mdRel(src) {
+  if (!mdDir || /^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(src)) return '';
+  const sep = mdDir.includes('\\') ? '\\' : '/';
+  const parts = mdDir.split(/[\\/]/);
+  if (!parts[parts.length - 1]) parts.pop();
+  let rel;
+  try { rel = decodeURIComponent(src.split(/[?#]/)[0]); } catch { return ''; }
+  for (const s of rel.split(/[\\/]/)) {
+    if (s === '..') parts.pop();
+    else if (s && s !== '.') parts.push(s);
+  }
+  return media() + '/raw?p=' + encodeURIComponent(parts.join(sep)); // media(): app.js
+}
+
 function mdInline(s) {
   const codes = [];
   s = s.replace(/`([^`]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
   s = esc(s)
-    .replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_, alt, src) => `<img alt="${alt}" src="${/^(https?:|data:)/.test(src) ? src : ''}">`)
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_, alt, src) => `<img alt="${alt}" src="${/^(https?:|data:)/.test(src) ? src : mdRel(src)}">`)
     .replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_, t, href) => `<a data-href="${href}" title="${href}">${t}</a>`)
     .replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, (_, a, b) => `<strong>${a || b}</strong>`)
     .replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>')

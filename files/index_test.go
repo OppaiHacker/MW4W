@@ -82,3 +82,16 @@ func TestAppendStr(t *testing.T) {
 		t.Fatalf("%s != %s", got, want)
 	}
 }
+
+func TestValidName(t *testing.T) {
+	for _, n := range []string{"con", "NUL.txt", "com1", "Lpt9.tar.gz", "a.", "a ", "", "a/b"} {
+		if validName(n) == nil {
+			t.Errorf("%q should be rejected", n)
+		}
+	}
+	for _, n := range []string{"console", "com10", "a.txt", "con-x.txt", ".gitignore"} {
+		if err := validName(n); err != nil {
+			t.Errorf("%q: %v", n, err)
+		}
+	}
+}

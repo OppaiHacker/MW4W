@@ -127,7 +127,7 @@ function iconHTML(it, big) {
     h = `<svg class="t" style="--k:${kindColor[it.kind] || kindColor.file}"><use href="#t-file"/></svg>` + (g ? svgUse(g, 'i g f') : '');
     if (thumbable(it) && (big || it.kind === 'image' || it.kind === 'video' || it.kind === 'exe')) {
       const px = big ? (S.prefs.zoom > 1.2 ? 512 : 256) : 64;
-      h += `<img loading="lazy" decoding="async" draggable="false" class="${it.kind === 'exe' ? 'icon' : 'photo'}" src="${media()}/thumb?p=${enc(it.path)}&s=${px}&v=${it.mtime}-${it.size}">`;
+      h += `<img loading="lazy" decoding="async" draggable="false" class="${it.kind === 'exe' ? 'icon' : 'photo'}" src="${media()}${/\.(svg|webp|avif)$/i.test(it.name) ? `/raw?p=${enc(it.path)}&v=${it.mtime}-${it.size}` : `/thumb?p=${enc(it.path)}&s=${px}&v=${it.mtime}-${it.size}`}">`;
     }
   }
   if (it.link) h += svgUse('i-link', 'i link');
@@ -1529,7 +1529,7 @@ async function renderPreview(box, it, big) {
   const meta = [['Type', kindName[p.kind] || (p.lang ? p.lang : 'File')]];
   switch (p.kind) {
     case 'image':
-      body = `<div class="pv-media"><img src="${raw}" alt=""></div>`;
+      body = `<div class="pv-media"><img src="${raw}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'pv-none',textContent:'No preview'}))"></div>`;
       if (p.width) meta.push(['Dimensions', `${p.width} × ${p.height}`]);
       break;
     case 'video':
@@ -1557,7 +1557,7 @@ async function renderPreview(box, it, big) {
       meta.push(['Lines', p.lines.toLocaleString()]);
       break;
     case 'markdown':
-      body = `<div class="seg"><button class="on" data-md="r">Rendered</button><button data-md="s">Source</button></div><div class="md">${markdown(p.text)}</div><div class="md-src" style="display:none">${p.html || `<pre class="txt">${esc(p.text)}</pre>`}</div>`;
+      body = `<div class="seg"><button class="on" data-md="r">Rendered</button><button data-md="s">Source</button></div><div class="md">${(mdDir = it.path.replace(/[\\/][^\\/]*$/, '') || it.path, markdown(p.text))}</div><div class="md-src" style="display:none">${p.html || `<pre class="txt">${esc(p.text)}</pre>`}</div>`;
       meta.push(['Lines', p.lines.toLocaleString()]);
       break;
     case 'csv': {

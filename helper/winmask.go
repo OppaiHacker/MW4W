@@ -21,6 +21,7 @@
 package main
 
 import (
+	"debug/pe"
 	"encoding/json"
 	"io"
 	"os"
@@ -449,6 +450,12 @@ func launch(c string) {
 	})
 	if exe, args := program(c); exe != "" {
 		cmd := exec.Command(exe, args...)
+		if !hide && console(exe) {
+			// started directly a console program gets NUL as stdin and a shell
+			// exits at once (LTSC's default terminal is powershell): "start" gives it a console
+			cmd = exec.Command("cmd", append([]string{"/c", "start", "", exe}, args...)...)
+			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+		}
 		cmd.Dir = os.Getenv("USERPROFILE")
 		if hide {
 			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
@@ -462,6 +469,23 @@ func launch(c string) {
 		g.ask("command shell-exec " + orig)
 		g.c.Close()
 	}
+}
+
+// console: exe is a console-subsystem program (powershell, cmd, pwsh, ...).
+func console(exe string) bool {
+	f, err := pe.Open(exe)
+	if err != nil { // app execution aliases (MSIX pwsh in WindowsApps) can't be opened
+		n := strings.ToLower(filepath.Base(exe))
+		return n == "pwsh.exe" || n == "powershell.exe" || n == "cmd.exe"
+	}
+	defer f.Close()
+	switch h := f.OptionalHeader.(type) {
+	case *pe.OptionalHeader64:
+		return h.Subsystem == pe.IMAGE_SUBSYSTEM_WINDOWS_CUI
+	case *pe.OptionalHeader32:
+		return h.Subsystem == pe.IMAGE_SUBSYSTEM_WINDOWS_CUI
+	}
+	return false
 }
 
 // program splits "C:\Program Files\X\x.exe arg" like GlazeWM: the longest

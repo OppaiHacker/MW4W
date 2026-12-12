@@ -541,6 +541,12 @@ func (a *App) raw(w http.ResponseWriter, r *http.Request) {
 		ct = "video/webm" // Chromium plays most MKVs (VP9/AV1/H.264) when told it's WebM
 	case ".svg":
 		ct = "image/svg+xml"
+	case ".heic", ".heif":
+		ct = "image/heic"
+	case ".avif":
+		ct = "image/avif"
+	case ".webp":
+		ct = "image/webp"
 	case ".pdf":
 		ct = "application/pdf"
 	}
@@ -724,7 +730,13 @@ func (a *App) apiOp(r *http.Request) (any, error) {
 				}
 			}
 		}
-		return nil, trashRestore(ids)
+		if err := trashRestore(ids); err != nil {
+			return nil, err
+		}
+		if len(ids) < len(o.Paths) {
+			return nil, fmt.Errorf("Couldn't restore %d item(s)", len(o.Paths)-len(ids))
+		}
+		return nil, nil
 	case "extract":
 		p, err := one()
 		if err != nil {
@@ -781,9 +793,18 @@ func (a *App) clipboard() ([]string, bool) {
 	return append([]string(nil), a.clip...), a.clipCut
 }
 
+var reserved = regexp.MustCompile(`^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$`)
+
 func validName(n string) error {
 	if strings.TrimSpace(n) == "" || n == "." || n == ".." || strings.ContainsAny(n, `/\:*?"<>|`) || !utf8.ValidString(n) {
 		return fmt.Errorf("“%s” isn't a valid name", n)
+	}
+	if strings.HasSuffix(n, ".") || strings.HasSuffix(n, " ") {
+		return fmt.Errorf("“%s” can't end in a dot or space", n)
+	}
+	stem := strings.ToUpper(strings.TrimRight(strings.SplitN(n, ".", 2)[0], " "))
+	if reserved.MatchString(stem) {
+		return fmt.Errorf("“%s” is a reserved name", n)
 	}
 	return nil
 }
@@ -816,8 +837,10 @@ func (a *App) terminal(dir string) error {
 		c = exec.Command(term, "--working-directory", dir)
 	case "wezterm":
 		c = exec.Command(term, "start", "--cwd", dir)
+	case "powershell", "pwsh":
+		c = consoleCmd(term, "-NoExit")
 	default:
-		c = exec.Command(term)
+		c = consoleCmd(term)
 	}
 	c.Dir = dir
 	return c.Start()

@@ -27,6 +27,8 @@ func isHidden(name string, fi fs.FileInfo) bool { return strings.HasPrefix(name,
 
 func lowPriority() {}
 
+func consoleCmd(term string, args ...string) *exec.Cmd { return exec.Command(term, args...) }
+
 func samePath(a, b string) bool { return filepath.Clean(a) == filepath.Clean(b) }
 
 func allowForeground() {}
