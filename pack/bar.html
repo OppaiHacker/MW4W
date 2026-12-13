@@ -491,7 +491,7 @@
         set('tags', tags);
 
         set('upd', svg('box', 18) + (updates?.count ? `<span>${updates.count}</span>` : ''));
-        $('upd').title = updates ? `${updates.count} updates (winget) — click to install` : 'Updates (winget)';
+        $('upd').title = updates?.mw4w ? `MW4W ${updates.mw4w} is out — click to update` : updates ? `${updates.count} updates (winget) — click to install` : 'Updates (winget)';
 
         const a = o.audio?.defaultPlaybackDevice;
         set('vol', a ? svg(volIcon(a.volume, a.isMuted), 18) + `<span>${a.isMuted ? 'muted' : Math.round(a.volume) + '%'}</span>` : '');
@@ -607,6 +607,7 @@
             if (timerDone(timerState())) return saveTimer(timerAct.reset(timerState())), tickTimer();
             return openQuick('timer', el);
           case 'updates':
+            if (updates?.mw4w) return send('self-update');
             // a visible console: a fresh winget (LTSC) asks to accept the source agreements first
             return glaze('shell-exec powershell -NoExit -Command winget upgrade --all --accept-source-agreements --accept-package-agreements');
           case 'network':

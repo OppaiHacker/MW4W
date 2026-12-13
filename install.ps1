@@ -1,7 +1,8 @@
 # MW4W - installer.
-#   powershell -ExecutionPolicy Bypass -File install.ps1 [-NoStart] [-KeepWallpaper] [-ReplaceExplorer]
+#   powershell -ExecutionPolicy Bypass -File install.ps1 [-NoStart] [-KeepWallpaper] [-ReplaceExplorer] [-Repair]
 #   -ReplaceExplorer: MW4W becomes the Windows shell instead of explorer.exe (from the next sign-in)
-param([switch]$NoStart, [switch]$KeepWallpaper, [switch]$ReplaceExplorer)
+#   -Repair: overwrite every pack file and rebuild the caches (settings.json and the wallpaper stay)
+param([switch]$NoStart, [switch]$KeepWallpaper, [switch]$ReplaceExplorer, [switch]$Repair)
 
 $ErrorActionPreference = 'Stop'
 $Repo = $PSScriptRoot
@@ -74,8 +75,12 @@ New-Item -ItemType Directory -Force $Pack | Out-Null
 # a running exe can't be replaced (winmask and its serve worker come back with "mw4w.ps1 startup" below)
 Get-Process mw4w-files, winmask -ErrorAction SilentlyContinue | Stop-Process -Force
 # settings.json (user) and cache/ survive reinstalls. /R /W: a locked file fails fast instead of 1M retries.
-robocopy (Join-Path $Repo 'pack') $Pack /E /R:3 /W:1 /NFL /NDL /NJH /NJS /NP /XF settings.json /XD cache | Out-Null
+# -Repair: /IS /IT copy files robocopy thinks unchanged too; cache/ is rebuilt (state.json keeps the wallpaper)
+$force = if ($Repair) { '/IS', '/IT' } else { @() }
+if ($Repair) { Get-ChildItem (Join-Path $Pack 'cache') -Exclude state.json -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }
+robocopy (Join-Path $Repo 'pack') $Pack /E /R:3 /W:1 /NFL /NDL /NJH /NJS /NP @force /XF settings.json /XD cache | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+if (Test-Path (Join-Path $Repo 'VERSION')) { Copy-Item (Join-Path $Repo 'VERSION') $Pack -Force }  # MW4W-Setup --update compares with it
 
 $settingsPath = Join-Path $Pack 'settings.json'
 if (-not (Test-Path $settingsPath)) {

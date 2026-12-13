@@ -127,6 +127,11 @@ func (a *App) routes() http.Handler {
 	api("/api/upload", a.apiUpload)
 	api("/api/convert", a.apiConvert)
 	api("/api/jobs", a.apiJobs)
+	api("/api/donut", func(r *http.Request) (any, error) {
+		var b struct{ Paths []string }
+		json.NewDecoder(r.Body).Decode(&b)
+		return donutOpen(b.Paths), nil
+	})
 	api("/api/prefs", a.apiPrefs)
 	api("/api/index", a.apiIndex)
 	api("/api/ping", func(r *http.Request) (any, error) { return "ok", nil })

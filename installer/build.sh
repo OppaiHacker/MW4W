@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")"
 version="${1:-$(git describe --tags --always 2>/dev/null || echo dev)}"
 rm -rf payload && mkdir -p payload ../dist
-cp ../install.ps1 ../uninstall.ps1 ../LICENSE payload/
+cp ../install.ps1 ../uninstall.ps1 ../LICENSE ../VERSION payload/
 cp -r ../wallpapers payload/
 # the pack as committed: no cache/, colors.css or settings.json from a dev checkout
 git -C .. archive HEAD pack | tar -x -C payload

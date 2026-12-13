@@ -810,9 +810,19 @@ rowsEl.addEventListener('dblclick', (e) => {
   const i = itemAt(e);
   if (i >= 0) openItems([S.view[i]]);
 });
-rowsEl.addEventListener('auxclick', (e) => {
+// middle click: the convert donut at the cursor (the selection, if the item is in it); a folder
+// with nothing to convert to, or no donut (turned off, not Windows), opens in a new window
+rowsEl.addEventListener('mousedown', (e) => e.button === 1 && e.preventDefault()); // no autoscroll
+rowsEl.addEventListener('auxclick', async (e) => {
   const it = S.view[itemAt(e)];
-  if (e.button === 1 && it && it.dir) newWindow(it.path);
+  if (e.button !== 1 || !it) return;
+  const items = S.sel.has(it.path) ? selected() : [it];
+  let shown = false;
+  try {
+    shown = await api('/api/donut', { paths: items.map((i) => i.path) });
+  } catch {}
+  if (!shown && it.dir && items.length === 1) newWindow(it.path);
+  else if (!shown) convertMenu(e.clientX, e.clientY, items);
 });
 // hovering a folder fetches it, so opening it is instant
 let hoverT = 0;
@@ -1171,7 +1181,7 @@ function itemMenu(x, y) {
   const isZip = one && !one.dir && /\.(zip|jar|apk|nupkg|vsix|docx|xlsx|pptx|epub)$/i.test(one.name);
   menu(x, y, [
     ['i-ext', one && one.dir ? 'Open' : 'Open', () => openItems(items), { kbd: 'Enter' }],
-    one && one.dir ? ['i-window', 'Open in New Window', () => newWindow(one.path), { kbd: 'Middle click' }] : null,
+    one && one.dir ? ['i-window', 'Open in New Window', () => newWindow(one.path)] : null,
     one && !one.dir ? ['i-apps', 'Open With…', () => op({ op: 'openwith', paths: [one.path] }).catch((e) => toast(e.message, { err: true }))] : null,
     one && one.dir ? ['i-term', 'Open in Terminal', () => op({ op: 'terminal', dest: one.path })] : null,
     S.mode !== 'dir' ? ['i-folder', 'Open Item Location', () => go(items[0].path)] : null,
@@ -1335,7 +1345,7 @@ function shortcuts() {
     ['Alt+← / Alt+→ / Backspace', 'Back / Forward'], ['Alt+↑', 'Parent folder'], ['Alt+Home', 'Home'], ['Enter', 'Open'],
     ['F2', 'Rename'], ['Del / Shift+Del', 'Trash / Delete'], ['Ctrl+C / X / V', 'Copy / Cut / Paste'], ['Ctrl+Shift+N', 'New folder'],
     ['Ctrl+H', 'Hidden files'], ['Ctrl+1 / Ctrl+2', 'List / Grid'], ['Ctrl+ + / -', 'Zoom'], ['Ctrl+N', 'New window'], ['Ctrl+Alt+T', 'Terminal here'],
-    ['Ctrl+.', 'Convert to…'], ['Ctrl + drag files (anywhere)', 'Convert donut · Tab or wheel: more formats'],
+    ['Ctrl+.', 'Convert to…'], ['Ctrl + drag files (anywhere)', 'Convert donut · Tab or wheel: more formats'], ['Middle click a file', 'Convert donut · click a format'],
   ];
   dialog(`<h2>Keyboard Shortcuts</h2><div class="tbwrap" style="margin:10px 0 16px;max-height:55vh"><table class="tb">${rows.map(([k, d]) => `<tr><td><b>${k}</b></td><td>${d}</td></tr>`).join('')}</table></div><div class="row2"><button class="btn accent" data-r="1">Close</button></div>`);
 }
