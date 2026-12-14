@@ -13,6 +13,7 @@ import (
 	"image"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -47,6 +48,7 @@ var (
 	procSetClipboardData         = user32.NewProc("SetClipboardData")
 	procGetClipboardData         = user32.NewProc("GetClipboardData")
 	procRegisterClipboardFormatW = user32.NewProc("RegisterClipboardFormatW")
+	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
 	procAllowSetForegroundWindow = user32.NewProc("AllowSetForegroundWindow")
 	procGetDC                    = user32.NewProc("GetDC")
 	procReleaseDC                = user32.NewProc("ReleaseDC")
@@ -278,6 +280,7 @@ func shFileOp(fn uint32, from []string, to string, flags uint16) error {
 		dst = append(utf16.Encode([]rune(filepath.Clean(to))), 0, 0)
 		op.pTo = &dst[0]
 	}
+	op.hwnd = ownWindow() // owner for the Replace/Skip dialog, so it opens in front of us
 	return sta(func() error {
 		r, _, _ := procSHFileOperationW.Call(uintptr(unsafe.Pointer(&op)))
 		runtime.KeepAlive(src)
@@ -302,7 +305,32 @@ const (
 	fofWantNukeWarning       = 0x4000
 )
 
+// ownWindow: the foreground window if it's ours (else 0).
+func ownWindow() uintptr {
+	h, _, _ := procGetForegroundWindow.Call()
+	var pid uint32
+	procGetWindowThreadProcessId.Call(h, uintptr(unsafe.Pointer(&pid)))
+	if pid != windows.GetCurrentProcessId() {
+		return 0
+	}
+	return h
+}
+
+// consoleCmd starts a console program in its own window via "start": a direct
+// start from this GUI process hands it NUL as stdin, and a shell exits at once.
+func consoleCmd(term string, args ...string) *exec.Cmd {
+	c := exec.Command("cmd", append([]string{"/c", "start", "", term}, args...)...)
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW for cmd itself
+	return c
+}
+
 func trash(paths []string) error {
+	// the Recycle Bin can't hold longer paths and the shell then deletes for good
+	for _, p := range paths {
+		if len(utf16.Encode([]rune(p))) >= 260 { // MAX_PATH counts UTF-16 units
+			return errors.New("Path too long for the Trash: use Delete permanently (Shift+Delete)")
+		}
+	}
 	return shFileOp(foDelete, paths, "", fofAllowUndo|fofNoConfirmation|fofWantNukeWarning)
 }
 

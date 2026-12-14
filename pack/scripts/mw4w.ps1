@@ -5,7 +5,7 @@
 #   power <lock|logout|sleep|hibernate|reboot|shutdown>
 #   kill-active | empty-workspace | gamemode | bar-restart | bar-toggle
 #   set <base64-json> | toggle <setting> | run <base64-cmd> | launch <appid> | winicons
-#   media-loop | media-start | media-seek <seconds> | media-volume <0-100> | updates | shell <on|off> | autostart | glaze-start
+#   media-loop | media-start | media-seek <seconds> | media-volume <0-100> | updates | self-update | shell <on|off> | autostart | glaze-start
 #   quick | app-audio <b64> | audio-default <b64 id> | power-mode <0-2> | brightness <0-100> | radio <wifi|bluetooth> <on|off>
 #   wifi-scan | wifi-connect <b64 {ssid, pass}> | wifi-disconnect
 #   displays | display-set <b64 {displays, workspaces}> | display-keep | display-undo | display-sync | display-topology <extend|clone|internal|external>
@@ -690,18 +690,36 @@ function Wifi-Connect([string]$b64) {
 function Wifi-Disconnect { $ad = Get-WifiAdapter; if ($ad) { $ad.Disconnect(); Start-Sleep -Milliseconds 500; Save-Wifi $ad } }
 
 # Package updates for the bar (ML4W's updates module): `winget upgrade` rows -> cache\updates.json.
+# A newer MW4W release counts too: mw4w = its version, the bar's click runs self-update then.
 function Update-Updates {
-  if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return }
-  [Console]::OutputEncoding = [Text.Encoding]::UTF8
+  $mw4w = $null
+  try {
+    $tag = (Invoke-RestMethod 'https://api.github.com/repos/OppaiHacker/MW4W/releases/latest' -TimeoutSec 20 -UseBasicParsing).tag_name.TrimStart('v')
+    $cur = Join-Path $Pack 'VERSION'
+    if (-not (Test-Path $cur) -or [version]$tag -gt [version](Get-Content $cur -Raw).Trim()) { $mw4w = $tag }
+  } catch { }
   $rows = 0; $table = $false
-  foreach ($l in (& winget upgrade --accept-source-agreements --disable-interactivity 2>$null)) {
-    if ($l -match '-{20,}') { $table = $true; continue }
-    if (-not $table) { continue }
-    # a row has (at least) the installed and the available version; the footer has one number at most
-    if ($l -notmatch '\s\S*\d+(\.\d+)+\S*\s+\S*\d+(\.\d+)+') { break }
-    $rows++
+  if (Get-Command winget -ErrorAction SilentlyContinue) {
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    foreach ($l in (& winget upgrade --accept-source-agreements --disable-interactivity 2>$null)) {
+      if ($l -match '-{20,}') { $table = $true; continue }
+      if (-not $table) { continue }
+      # a row has (at least) the installed and the available version; the footer has one number at most
+      if ($l -notmatch '\s\S*\d+(\.\d+)+\S*\s+\S*\d+(\.\d+)+') { break }
+      $rows++
+    }
   }
-  Save-Json (Join-Path $Cache 'updates.json') ([ordered]@{ count = $rows; at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() })
+  if ($mw4w) { $rows++ }
+  Save-Json (Join-Path $Cache 'updates.json') ([ordered]@{ count = $rows; mw4w = $mw4w; at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() })
+}
+
+# Downloads the latest MW4W-Setup.exe and runs it with --update in a console window.
+function Self-Update {
+  $exe = Join-Path $env:TEMP 'MW4W-Setup-latest.exe'
+  $ProgressPreference = 'SilentlyContinue'
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  Invoke-WebRequest 'https://github.com/OppaiHacker/MW4W/releases/latest/download/MW4W-Setup.exe' -OutFile $exe -UseBasicParsing
+  Start-Process $exe '--update'
 }
 
 # ---------------------------------------------------------------- misc
@@ -990,6 +1008,8 @@ function Invoke-Mw4w([string]$Cmd, [string]$Arg) {
     'media-volume' { Media-Volume ([int]$Arg) }
     'updates' { Start-Self 'updates-now' }  # winget takes seconds: not in the warm worker
     'updates-now' { Update-Updates }
+    'self-update' { Start-Self 'self-update-now' }  # a 55 MB download: not in the warm worker
+    'self-update-now' { Self-Update }
     'quick' { Update-Quick }
     'app-audio' { Set-AppAudio $Arg }
     'audio-default' { Load-Native; [Mw4w.Audio]::SetDefault([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Arg))) }

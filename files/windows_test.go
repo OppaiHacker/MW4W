@@ -400,4 +400,32 @@ func TestDonutDrop(t *testing.T) {
 	if ents, _ := os.ReadDir(dir); len(ents) != 2 {
 		t.Fatalf("files: %d, want pic.png and pic.jpg", len(ents))
 	}
+
+	// Files' middle click: shown at the cursor without a drag, a click on a slice converts
+	// (pic.jpg is there: the result is "pic (2).jpg")
+	if !donutOpen([]string{src}) {
+		t.Fatal("donutOpen: no donut")
+	}
+	call(func() {
+		if dn.phase != dpShown || !dn.click {
+			t.Errorf("open: phase %d, click %v", dn.phase, dn.click)
+			return
+		}
+		i := -1
+		for k, tg := range donutSlices() {
+			if tg.ID == "jpg" {
+				i = k
+			}
+		}
+		p := at(i, len(donutSlices()))
+		donutProc(dn.hwnd, wmDnClick, 0, uintptr(uint32(int32(uint32(p))-x+dn.cx))|uintptr(uint32(int32(uint32(p>>32))-y+dn.cy))<<32)
+		if dn.phase != dpBusy {
+			t.Errorf("click: phase %d", dn.phase)
+		}
+	})
+	waitFile(filepath.Join(dir, "pic (2).jpg"))
+	call(donutHide)
+	if donutOpen(nil) {
+		t.Error("a donut for no files")
+	}
 }

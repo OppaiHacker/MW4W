@@ -72,6 +72,7 @@ The bar's icons drop down panels (`quick.html`) instead of opening Windows Setti
 | network | **Network**: Wi-Fi and Bluetooth switches, connection and traffic, Wi-Fi list — click to connect (password field for new networks), click the connected one to disconnect |
 | battery | **Power**: charge, time left, health, draw, brightness (laptop screens) and power mode (efficiency / balanced / performance) |
 | clock | **Calendar** |
+| timer | **Timer and stopwatch**: presets, ±1 min (or scroll), start/pause/reset. The time left shows on the bar; when it ends the bar beeps and lights up, click to stop. Right click = start/pause. No Clock app needed (LTSC has none) |
 
 Zebar's providers give volume, devices, network and battery; `mw4w.ps1` adds the rest (Core Audio sessions, `IPolicyConfig`
 for the default device, WinRT `WiFiAdapter` and `Radio`, the power mode overlay, WMI brightness) through `cache/quick.json`
@@ -133,6 +134,8 @@ This is a user-mode shell like Explorer itself — nothing of a window manager o
   rename in place (F2), new folder/file, copy/cut/paste through the Windows clipboard (works with every app),
   drag & drop onto folders, compress/extract zip, Open With, Properties, open in terminal (Ctrl+Alt+T).
 - Copy, move and delete go through the Windows copy engine (its progress, conflict and undo).
+- **Convert donut**: middle click a file or folder (or the selection) and click a format; or hold Ctrl while dragging
+  files anywhere in Windows and drop them on a format. Wheel or Tab shows more formats, Esc closes it.
 
 How it is fast:
 
@@ -161,7 +164,17 @@ Download **MW4W-Setup.exe** from [Releases](https://github.com/OppaiHacker/MW4W/
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-`MW4W-Setup.exe` takes the same flags, plus `--uninstall`. Build it with `installer/build.sh [version]`
+`MW4W-Setup.exe` takes the same flags, plus:
+
+- `--update`: installs the latest release, keeping settings and wallpaper. When a new release is out, the bar's
+  updates icon counts it too, and clicking the icon runs this update.
+- `--repair`: reinstalls missing dependencies, overwrites every pack file, rebuilds the caches and restarts the bar.
+  Settings and the wallpaper are kept. `install.ps1 -Repair` does the same.
+- `--uninstall`.
+
+Run with no flags on a PC that already has MW4W, it asks: update, repair, reinstall or uninstall.
+
+Build it with `installer/build.sh [version]`
 (needs Go). CI builds it on every push and publishes it as release `v<VERSION>`; bump `VERSION` for a new release.
 
 The installer:

@@ -1,7 +1,8 @@
 # MW4W - installer.
-#   powershell -ExecutionPolicy Bypass -File install.ps1 [-NoStart] [-KeepWallpaper] [-ReplaceExplorer]
+#   powershell -ExecutionPolicy Bypass -File install.ps1 [-NoStart] [-KeepWallpaper] [-ReplaceExplorer] [-Repair]
 #   -ReplaceExplorer: MW4W becomes the Windows shell instead of explorer.exe (from the next sign-in)
-param([switch]$NoStart, [switch]$KeepWallpaper, [switch]$ReplaceExplorer)
+#   -Repair: overwrite every pack file and rebuild the caches (settings.json and the wallpaper stay)
+param([switch]$NoStart, [switch]$KeepWallpaper, [switch]$ReplaceExplorer, [switch]$Repair)
 
 $ErrorActionPreference = 'Stop'
 $Repo = $PSScriptRoot
@@ -16,10 +17,35 @@ function Write-Utf8($path, $text) { [IO.File]::WriteAllText($path, $text, (New-O
 
 if ([Environment]::OSVersion.Version.Build -lt 22000) { Write-Warning 'Windows 10 detected: window borders and corners need Windows 11.' }
 
+# LTSC / IoT / Server editions ship without the Store, so without winget (App Installer):
+# install it from its GitHub release (dependencies first: VCLibs, UI.Xaml).
+if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+  Step 'winget missing (LTSC/IoT?): installing App Installer from GitHub'
+  $ProgressPreference = 'SilentlyContinue'
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $tmp = Join-Path $env:TEMP 'mw4w-winget'; New-Item -ItemType Directory -Force $tmp | Out-Null
+  $base = 'https://github.com/microsoft/winget-cli/releases/latest/download'
+  Invoke-WebRequest "$base/DesktopAppInstaller_Dependencies.zip" -OutFile "$tmp\deps.zip" -UseBasicParsing
+  Invoke-WebRequest "$base/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle" -OutFile "$tmp\winget.msixbundle" -UseBasicParsing
+  Expand-Archive "$tmp\deps.zip" "$tmp\deps" -Force
+  Get-ChildItem "$tmp\deps" -Recurse -Filter *.appx | Where-Object { $_.FullName -match '\\x64\\' } | ForEach-Object { Add-AppxPackage $_.FullName -ErrorAction SilentlyContinue }
+  Add-AppxPackage "$tmp\winget.msixbundle"
+  $env:Path += ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
+  if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw 'winget is missing and could not be installed: install "App Installer" (github.com/microsoft/winget-cli/releases), then run this again' }
+}
+
 Step 'Dependencies (GlazeWM, Zebar)'
 foreach ($d in @(@{ id = 'glzr-io.glazewm'; exe = $GlazeExe }, @{ id = 'glzr-io.zebar'; exe = $ZebarExe })) {
   if (Test-Path $d.exe) { Write-Host "    $($d.id) ok" }
   else { winget install --id $d.id -e --silent --accept-package-agreements --accept-source-agreements; if (-not (Test-Path $d.exe)) { throw "Failed to install $($d.id)" } }
+}
+
+Step 'WebView2 runtime (MW4W Files)'
+$wv = 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+if ($wv | ForEach-Object { "HKLM:\$_"; "HKCU:\$_" } | Where-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv -notin $null, '', '0.0.0.0' }) { Write-Host '    WebView2 ok' }
+else {
+  winget install --id Microsoft.EdgeWebView2Runtime -e --silent --accept-package-agreements --accept-source-agreements
+  if ($LASTEXITCODE) { Write-Warning 'WebView2 runtime install failed: MW4W Files will not open' }
 }
 
 Step 'Terminal: PowerShell 7, JetBrainsMono Nerd Font'
@@ -27,8 +53,9 @@ Step 'Terminal: PowerShell 7, JetBrainsMono Nerd Font'
 $PwshExe = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
 if (-not $PwshExe) {
   winget install --id Microsoft.PowerShell -e --silent --accept-package-agreements --accept-source-agreements
-  $PwshExe = Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'
-  if (-not (Test-Path $PwshExe)) { $PwshExe = $null; Write-Warning 'PowerShell 7 install failed, staying on Windows PowerShell' }
+  # winget picks the MSI (Program Files) or, on some editions, the MSIX (WindowsApps alias)
+  $PwshExe = (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'), (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $PwshExe) { $PwshExe = $null; Write-Warning 'PowerShell 7 install failed, staying on Windows PowerShell' }
 } else { Write-Host '    Microsoft.PowerShell ok' }
 $fontKeys = 'HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Fonts', 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
 if ($fontKeys | Where-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).PSObject.Properties.Name -like 'JetBrainsMono NF*' }) { Write-Host '    JetBrainsMono NF ok' }
@@ -48,8 +75,12 @@ New-Item -ItemType Directory -Force $Pack | Out-Null
 # a running exe can't be replaced (winmask and its serve worker come back with "mw4w.ps1 startup" below)
 Get-Process mw4w-files, winmask -ErrorAction SilentlyContinue | Stop-Process -Force
 # settings.json (user) and cache/ survive reinstalls. /R /W: a locked file fails fast instead of 1M retries.
-robocopy (Join-Path $Repo 'pack') $Pack /E /R:3 /W:1 /NFL /NDL /NJH /NJS /NP /XF settings.json /XD cache | Out-Null
+# -Repair: /IS /IT copy files robocopy thinks unchanged too; cache/ is rebuilt (state.json keeps the wallpaper)
+$force = if ($Repair) { '/IS', '/IT' } else { @() }
+if ($Repair) { Get-ChildItem (Join-Path $Pack 'cache') -Exclude state.json -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }
+robocopy (Join-Path $Repo 'pack') $Pack /E /R:3 /W:1 /NFL /NDL /NJH /NJS /NP @force /XF settings.json /XD cache | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+if (Test-Path (Join-Path $Repo 'VERSION')) { Copy-Item (Join-Path $Repo 'VERSION') $Pack -Force }  # MW4W-Setup --update compares with it
 
 $settingsPath = Join-Path $Pack 'settings.json'
 if (-not (Test-Path $settingsPath)) {
@@ -60,7 +91,7 @@ if (-not (Test-Path $settingsPath)) {
     $cmd = (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\$prog\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
     if ($cmd -match '^"([^"]+\.exe)"' -or $cmd -match '^(\S+\.exe)') { $browser = $Matches[1] }
   }
-  $terminal = if (Test-Path $AlacrittyExe) { $AlacrittyExe } elseif (Get-Command wt -ErrorAction SilentlyContinue) { 'wt' } else { 'powershell' }
+  $terminal = if (Test-Path $AlacrittyExe) { $AlacrittyExe } elseif (Get-Command wt -ErrorAction SilentlyContinue) { 'wt' } elseif ($PwshExe) { $PwshExe } else { 'powershell' }
   Write-Host "    terminal=$terminal browser=$browser"
   Write-Utf8 $settingsPath (@{ apps = @{ terminal = $terminal; browser = $browser; files = (Join-Path $Pack 'bin\mw4w-files.exe'); calculator = 'calc' } } | ConvertTo-Json)
 }
@@ -102,6 +133,8 @@ if ($PwshExe) {
   $ffDir = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages\Fastfetch-cli.Fastfetch_Microsoft.Winget.Source_8wekyb3d8bbwe'
   if (-not ((Get-Command fastfetch -ErrorAction SilentlyContinue) -or (Test-Path $ffDir))) {
     winget install --id Fastfetch-cli.Fastfetch -e --silent --accept-package-agreements --accept-source-agreements
+    # an elevated run may not install portable packages per user: machine scope (Program Files\WinGet\Links, on PATH)
+    if ($LASTEXITCODE) { winget install --id Fastfetch-cli.Fastfetch -e --silent --scope machine --accept-package-agreements --accept-source-agreements }
     if ($LASTEXITCODE) { Write-Warning 'fastfetch install failed, skipping the greeting' }
   }
   $ffCfg = Join-Path $env:USERPROFILE '.config\fastfetch\config.jsonc'

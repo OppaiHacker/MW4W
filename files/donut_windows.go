@@ -74,6 +74,8 @@ const (
 	wmDnWheel = wmApp + 22
 	wmDnFar   = wmApp + 23
 	wmDnRun   = wmApp + 24 // wParam: *func() to run on the donut's thread (SendMessage)
+	wmDnHover = wmApp + 25 // click mode: lParam as wmDnShow
+	wmDnClick = wmApp + 26 // click mode: lParam as wmDnShow
 	wmTimer   = 0x0113
 )
 
@@ -100,6 +102,8 @@ var dn struct {
 	fired        bool // the gesture showed it already during this press
 	downX, downY int32
 	hiding       bool
+	click        bool // opened by a middle click in Files: pick a slice with a click, no drag
+	eatUp        bool // the button-up of a click the hook took
 }
 
 func startDonut() {
@@ -160,6 +164,24 @@ func donutHook(code, wp, lp uintptr) uintptr {
 			data, flags, time uint32
 			extra             uintptr
 		})(unsafe.Pointer(lp))
+		xy := uintptr(uint32(ms.x)) | uintptr(uint32(ms.y))<<32
+		if dn.click && dn.phase == dpShown {
+			switch wp {
+			case 0x0200:
+				procPostMessageW.Call(dn.hwnd, wmDnHover, 0, xy)
+			case 0x0201: // the pick: the window below never sees this click
+				dn.eatUp = true
+				procPostMessageW.Call(dn.hwnd, wmDnClick, 0, xy)
+				return 1
+			case 0x0204, 0x0207: // right or middle button: away
+				procPostMessageW.Call(dn.hwnd, wmDnFar, 0, 0)
+				return 1
+			}
+		}
+		if wp == 0x0202 && dn.eatUp {
+			dn.eatUp = false
+			return 1
+		}
 		switch wp {
 		case 0x0201: // WM_LBUTTONDOWN
 			dn.down, dn.fired, dn.downX, dn.downY = true, false, ms.x, ms.y
@@ -213,6 +235,15 @@ func donutProc(hwnd, msg, wp, lp uintptr) uintptr {
 	case wmDnWheel:
 		donutFlip()
 		return 0
+	case wmDnHover:
+		donutHover(int32(uint32(lp)), int32(uint32(lp>>32)))
+		return 0
+	case wmDnClick:
+		if dn.phase == dpShown {
+			donutHover(int32(uint32(lp)), int32(uint32(lp>>32)))
+			donutPick(dn.hover)
+		}
+		return 0
 	case wmTimer:
 		donutTick()
 		return 0
@@ -257,7 +288,7 @@ func donutShow(x, y int32) {
 }
 
 func donutHide() {
-	dn.phase, dn.paths = dpHidden, nil
+	dn.phase, dn.paths, dn.click = dpHidden, nil, false
 	procKillTimer.Call(dn.hwnd, 1)
 	procShowWindow.Call(dn.hwnd, swHide)
 }
@@ -375,6 +406,10 @@ func donutTick() {
 			donutHide()
 			return
 		}
+		if s, _, _ := procGetAsyncKeyState.Call(0x1B); dn.click && s&0x8000 != 0 { // Esc
+			donutHide()
+			return
+		}
 		// Tab: the other side (polled: the drag loop has the keyboard)
 		s, _, _ := procGetAsyncKeyState.Call(0x09)
 		if tab := s&0x8000 != 0; tab != dn.tabDown {
@@ -458,24 +493,7 @@ func newDropTarget() *struct{ vtbl *[7]uintptr } {
 					effect(eff, 0) // not files: stay out of the way
 					return 0
 				}
-				dn.paths = paths
-				var front, back []target
-				for _, t := range targetsFor(paths) {
-					if t.Back || len(front) >= 8 {
-						back = append(back, t)
-					} else {
-						front = append(front, t)
-					}
-				}
-				dn.sides = [][]target{front}
-				if len(back) > 0 {
-					dn.sides = append(dn.sides, back)
-				}
-				dn.title = filepath.Base(paths[0])
-				if len(paths) > 1 {
-					dn.title = strconv.Itoa(len(paths)) + " files"
-				}
-				dn.phase, dn.alpha, dn.until = dpShown, 0.2, time.Time{}
+				donutLoad(paths)
 			}
 			hover(p)
 			donutPaint()
@@ -515,12 +533,73 @@ func newDropTarget() *struct{ vtbl *[7]uintptr } {
 				return 0
 			}
 			effect(eff, copyEffect)
-			j := convJobs.start(dn.paths, s[i], nil)
-			dn.phase, dn.job, dn.hover, dn.alpha = dpBusy, j.ID, i, 1
-			donutPaint()
-			procSetTimer.Call(dn.hwnd, 1, 16, 0)
+			donutPick(i)
 			return 0
 		}),
 	}
 	return &struct{ vtbl *[7]uintptr }{vt}
+}
+
+// donutLoad: what these files can become, and the donut shows them (phase dpShown).
+func donutLoad(paths []string) {
+	dn.paths = paths
+	var front, back []target
+	for _, t := range targetsFor(paths) {
+		if t.Back || len(front) >= 8 {
+			back = append(back, t)
+		} else {
+			front = append(front, t)
+		}
+	}
+	dn.sides = [][]target{front}
+	if len(back) > 0 {
+		dn.sides = append(dn.sides, back)
+	}
+	dn.title = filepath.Base(paths[0])
+	if len(paths) > 1 {
+		dn.title = strconv.Itoa(len(paths)) + " files"
+	}
+	dn.phase, dn.alpha, dn.until = dpShown, 0.2, time.Time{}
+}
+
+func donutHover(x, y int32) {
+	if h := sliceAt(float64(x-dn.cx), float64(y-dn.cy), len(donutSlices()), dn.scale); h != dn.hover {
+		dn.hover = h
+		donutPaint()
+	}
+}
+
+// donutPick converts with slice i; outside the slices (the hole) it just goes away.
+func donutPick(i int) {
+	s := donutSlices()
+	if i < 0 || i >= len(s) {
+		donutHide()
+		return
+	}
+	j := convJobs.start(dn.paths, s[i], nil)
+	dn.phase, dn.job, dn.hover, dn.alpha, dn.click = dpBusy, j.ID, i, 1, false
+	donutPaint()
+	procSetTimer.Call(dn.hwnd, 1, 16, 0)
+}
+
+// donutOpen shows the donut at the cursor for these files, picked with a click (Files' middle
+// click). False: no donut (turned off) or nothing they can become.
+func donutOpen(paths []string) bool {
+	if dn.hwnd == 0 || len(paths) == 0 || len(targetsFor(paths)) == 0 {
+		return false
+	}
+	ok := false
+	f := func() {
+		var pt struct{ x, y int32 }
+		procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+		donutShow(pt.x, pt.y)
+		if dn.phase == dpHidden { // a fullscreen app
+			return
+		}
+		donutLoad(paths)
+		dn.click, dn.hover, ok = true, -1, true
+		donutPaint()
+	}
+	procSendMessageW.Call(dn.hwnd, wmDnRun, uintptr(unsafe.Pointer(&f)), 0)
+	return ok
 }

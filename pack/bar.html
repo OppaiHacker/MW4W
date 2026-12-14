@@ -325,7 +325,7 @@
 
       <div class="side right">
         <div class="tags" id="tags"></div>
-        <span class="i" data-act="timer" title="Timer" id="timer"></span>
+        <span class="i" data-act="timer" id="timer"></span>
         <span class="i" data-act="updates" title="Updates" id="upd"></span>
         <span class="i" data-act="gamemode" title="Game mode (SUPER+ALT+G)" id="game"></span>
         <span class="i" data-act="volume" id="vol"></span>
@@ -341,6 +341,7 @@
       import { zebar, widget, send, open, glaze as glazeCmd, openPopup as popup, showWin, settings, watchState, json, esc } from './lib/mw4w.js';
       import { svg, volIcon, track } from './lib/icons.js';
       import { liquidGlass, wallpaperPlace } from './lib/glass.js';
+      import { timerState, saveTimer, timerLeft, swTime, fmt, act as timerAct, beep } from './lib/timer.js';
 
       const s = await settings();
       document.body.style.paddingInline = `${s.gapsOut}px`;
@@ -358,7 +359,6 @@
         ['term', 'terminal', 18],
         ['grid', 'grid', 18],
         ['bell', 'bell', 18],
-        ['timer', 'timer', 18],
         ['game', 'rocket', 18],
         ['trayic', 'chevron', 16],
         ['pwr', 'power', 18],
@@ -388,6 +388,37 @@
         const el = $(id);
         if (el._html !== html) el.innerHTML = el._html = html;
       };
+
+      // ---- timer / stopwatch (lib/timer.js; the panel is quick.html's 'timer'): time left next to the icon
+      const timerDone = t => t.mode === 'timer' && t.end && t.end <= Date.now();
+      let ringing = 0; // this bar rings: since when
+      let lastBeep = 0;
+      function tickTimer() {
+        const t = timerState();
+        const done = timerDone(t);
+        let txt = '';
+        if (t.mode === 'sw' && (t.t0 || t.acc)) txt = fmt(swTime(t), true);
+        else if (t.mode === 'timer' && (t.end || t.left)) txt = fmt(timerLeft(t));
+        // text only: a rebuilt icon under the pointer would lose the click
+        $('timerTxt').textContent = txt;
+        $('timerTxt').hidden = !txt;
+        $('timer').classList.toggle('on', !!done);
+        $('timer').title = done ? 'Timer done: click to stop' : 'Timer: click for the panel, right click: start / pause';
+        // one bar rings (a lock across the bars), for at most a minute
+        if (done && t.rung !== t.end)
+          navigator.locks.request('mw4w-timer', async () => {
+            const n = timerState();
+            if (n.end !== t.end || n.rung === n.end) return;
+            saveTimer({ ...n, rung: n.end });
+            ringing = Date.now();
+          });
+        if (!done || Date.now() - ringing > 60000) ringing = 0;
+        if (ringing && Date.now() - lastBeep >= 2000) (lastBeep = Date.now()), beep();
+      }
+      $('timer').innerHTML = svg('timer', 18) + '<span id="timerTxt" hidden></span>';
+      setInterval(tickTimer, 500);
+      addEventListener('storage', e => e.key === 'mw4w.timer' && tickTimer());
+      tickTimer();
 
       // cover art, app and volume from `mw4w.ps1 media-loop`
       let extra = null;
@@ -460,7 +491,7 @@
         set('tags', tags);
 
         set('upd', svg('box', 18) + (updates?.count ? `<span>${updates.count}</span>` : ''));
-        $('upd').title = updates ? `${updates.count} updates (winget) — click to install` : 'Updates (winget)';
+        $('upd').title = updates?.mw4w ? `MW4W ${updates.mw4w} is out — click to update` : updates ? `${updates.count} updates (winget) — click to install` : 'Updates (winget)';
 
         const a = o.audio?.defaultPlaybackDevice;
         set('vol', a ? svg(volIcon(a.volume, a.isMuted), 18) + `<span>${a.isMuted ? 'muted' : Math.round(a.volume) + '%'}</span>` : '');
@@ -573,9 +604,12 @@
           case 'notifications':
             return open('ms-actioncenter:');
           case 'timer':
-            return open('ms-clock:');
+            if (timerDone(timerState())) return saveTimer(timerAct.reset(timerState())), tickTimer();
+            return openQuick('timer', el);
           case 'updates':
-            return send('run', btoa('winget upgrade --all'));
+            if (updates?.mw4w) return send('self-update');
+            // a visible console: a fresh winget (LTSC) asks to accept the source agreements first
+            return glaze('shell-exec powershell -NoExit -Command winget upgrade --all --accept-source-agreements --accept-package-agreements');
           case 'network':
             return openQuick('network', el);
           case 'battery':
@@ -597,6 +631,7 @@
           if (d) providers.outputMap.audio.setMute(!d.isMuted);
         } else if (el?.dataset.act === 'network') open('ms-settings:network');
         else if (el?.dataset.act === 'launcher') popup('keybinds');
+        else if (el?.dataset.act === 'timer') saveTimer(timerAct.start(timerState())), tickTimer();
         else if (el?.dataset.act === 'settings') popup('wallpaper');
       });
 
